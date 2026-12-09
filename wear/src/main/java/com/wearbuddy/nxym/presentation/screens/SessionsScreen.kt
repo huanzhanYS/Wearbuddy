@@ -26,6 +26,9 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.ButtonDefaults
@@ -53,6 +56,7 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val state by actions.ui.collectAsState()
     val s = LocalStrings.current
     val listState = rememberTransformingLazyColumnState()
+    val transformation = rememberTransformationSpec()
     val haptic = rememberClickHaptic()
     val english = s === stringsOf(CloudSettings.LANG_EN)
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
@@ -132,12 +136,12 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
 
             if (task == null) {
                 item {
-                    FilledTonalButton(onClick = searchInput, modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(onClick = searchInput, modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation), transformation = SurfaceTransformation(transformation)) {
                         Text(query.ifBlank { searchLabel }, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (query.isNotBlank()) item {
-                    FilledTonalButton(onClick = { query = "" }, modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(onClick = { query = "" }, modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation), transformation = SurfaceTransformation(transformation)) {
                         Text(if (english) "Clear search" else "清除搜索")
                     }
                 }
@@ -162,7 +166,8 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                                 haptic()
                                 selected = item.id
                             },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                            transformation = SurfaceTransformation(transformation),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainer
                             ),
@@ -186,18 +191,22 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                 item {
                     FilledTonalButton(
                         onClick = { actions.openTask(task.id) },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation)
                     ) { Text(if (english) "Open session" else "打开会话") }
                 }
                 item {
-                    FilledTonalButton(onClick = renameInput, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(onClick = renameInput, enabled = !state.busy,
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation)) {
                         Text(renameLabel)
                     }
                 }
                 item {
                     FilledTonalButton(
                         onClick = { pinned = actions.toggleSessionPin(task.id) },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation)
                     ) {
                         Text(if (task.id in pinned) {
                             if (english) "Unpin on watch" else "取消腕上置顶"
@@ -219,8 +228,8 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                             actions.archiveTask(task.id)
                         },
                         enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth(),
-                        transformation = null
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation)
                     ) {
                         Icon(
                             Icons.Rounded.Archive,
@@ -238,8 +247,8 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                             confirmDelete = true
                         },
                         enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth(),
-                        transformation = null,
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation),
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer,
                             contentColor = MaterialTheme.colorScheme.onErrorContainer
@@ -261,8 +270,8 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                             selected = null
                         },
                         enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth(),
-                        transformation = null
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation)
                     ) {
                         Text(s.cancel, maxLines = 1)
                     }

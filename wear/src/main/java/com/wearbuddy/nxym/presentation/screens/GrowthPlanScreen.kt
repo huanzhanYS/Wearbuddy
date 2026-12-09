@@ -18,6 +18,9 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
@@ -45,6 +48,7 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val s = LocalStrings.current
     val english = s === stringsOf(CloudSettings.LANG_EN)
     val listState = rememberTransformingLazyColumnState()
+    val transformation = rememberTransformationSpec()
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
@@ -88,13 +92,17 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                     item {
                         FilledTonalButton(
                             onClick = { refresh++ },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                            transformation = SurfaceTransformation(transformation)
                         ) { Text(s.retry) }
                     }
                 }
                 else -> item {
                     val level = plan.levelName.ifBlank { "${s.growthLevel} ${plan.level}" }
-                    SectionCard(title = level, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                    SectionCard(title = level,
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation),
+                        shape = RoundedCornerShape(16.dp)) {
                         Text("${s.growthEnergy} ${plan.energy}", style = MaterialTheme.typography.bodySmall)
                         Text("${s.growthProgress} ${plan.completed}/${plan.total}", style = MaterialTheme.typography.bodySmall)
                     }
@@ -110,7 +118,8 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                             true
                         }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
                 ) { Text(s.growthOpenWebsite) }
             }
             if (browserUnavailable) item { EmptyHint(s.growthBrowserUnavailable) }
@@ -119,7 +128,8 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                 FilledTonalButton(
                     onClick = { actions.openCloudTool(tool) },
                     enabled = !updating,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
                 ) { Text(tool.title(english)) }
             }
 
@@ -134,7 +144,10 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                         task.status == "claimed" -> s.growthClaimed
                         else -> ""
                     }
-                    SectionCard(title = task.title, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                    SectionCard(title = task.title,
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation),
+                        shape = RoundedCornerShape(16.dp)) {
                         if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
                         if (task.target > 0) {
                             Text("${task.current}/${task.target}", style = MaterialTheme.typography.bodySmall)
@@ -146,7 +159,8 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                             FilledTonalButton(
                                 onClick = { pending = task },
                                 enabled = !updating,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                                transformation = SurfaceTransformation(transformation)
                             ) { Text(actionLabel(task)) }
                         }
                     }

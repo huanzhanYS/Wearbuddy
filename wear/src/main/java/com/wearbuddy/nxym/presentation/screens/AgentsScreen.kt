@@ -18,6 +18,9 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
@@ -37,6 +40,7 @@ fun AgentsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val state by actions.ui.collectAsState()
     val s = LocalStrings.current
     val listState = rememberTransformingLazyColumnState()
+    val transformation = rememberTransformationSpec()
 
     ScreenScaffold(scrollState = listState, modifier = modifier) { padding ->
         TransformingLazyColumn(
@@ -80,7 +84,8 @@ fun AgentsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                 else -> items(state.agents, key = { it.id }) { agent ->
                     Card(
                         onClick = {},
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation),
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainer
                         ),

@@ -27,6 +27,9 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.Icon
@@ -55,6 +58,7 @@ fun ArtifactsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val state by actions.ui.collectAsState()
     val s = LocalStrings.current
     val listState = rememberTransformingLazyColumnState()
+    val transformation = rememberTransformationSpec()
 
     val files = remember(state.tasks) {
         val seen = HashSet<Pair<String, String>>()
@@ -95,7 +99,8 @@ fun ArtifactsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                         taskId = taskId,
                         file = file,
                         preview = state.artifactPreviews[com.wearbuddy.nxym.vm.artifactPreviewKey(taskId, file.uri)],
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation)
                     )
                 }
             }

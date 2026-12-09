@@ -179,7 +179,11 @@ private fun OverlayScreen(overlay: Overlay, active: Boolean, onSwipedAway: () ->
         if (isBackground) return@SwipeToDismissBox
         val visible = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         val layer = if (active) visible else visible.semantics { hideFromAccessibility() }
-        CompositionLocalProvider(LocalScreenIsActive provides (active && LocalScreenIsActive.current)) {
+        // 覆盖层自己就是当前屏幕：必须直接把 active 传下去。
+        // 不能写成 `active && LocalScreenIsActive.current`——根页面在打开覆盖层时
+        // 已经把该局部值设为 false，再与一次就会永远是 false，列表的
+        // requestFocusOnHierarchyActive() 不再执行，实体表冠随之失效。
+        CompositionLocalProvider(LocalScreenIsActive provides active) {
         Box(layer) {
         when (overlay) {
             Overlay.NewChat -> com.wearbuddy.nxym.presentation.screens.NewChatScreen(viewModel, edgeModifier)

@@ -16,6 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
@@ -36,6 +39,7 @@ fun CheckinScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val state by actions.ui.collectAsState()
     val s = LocalStrings.current
     val listState = rememberTransformingLazyColumnState()
+    val transformation = rememberTransformationSpec()
     val haptic = rememberClickHaptic()
     val info = state.checkin
 
@@ -63,8 +67,8 @@ fun CheckinScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                 SectionCard(
                     title = s.checkinTitle,
                     shape = RoundedCornerShape(16.dp),
-                    transformation = null,
-                    modifier = Modifier.fillMaxWidth()
+                    transformation = SurfaceTransformation(transformation),
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation)
                 ) {
                     when {
                         state.checkinLoading && info == null -> Text(
@@ -120,8 +124,8 @@ fun CheckinScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                             actions.claimCheckin()
                         },
                         enabled = !state.checkinLoading && info?.todayCheckedIn != true,
-                        modifier = Modifier.fillMaxWidth(),
-                        transformation = null
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation)
                     ) {
                         Icon(
                             Icons.Rounded.EventAvailable,

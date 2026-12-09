@@ -42,6 +42,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
@@ -55,7 +58,6 @@ import com.wearbuddy.nxym.presentation.plus
 import com.wearbuddy.nxym.presentation.rememberClickHaptic
 import com.wearbuddy.nxym.vm.AppViewModel
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 
 /**
  * 登录（覆盖页）：手机号在上、验证码在下的两个输入框，点击调起系统输入法录入。
@@ -70,6 +72,7 @@ fun LoginScreen(
     val s = LocalStrings.current
     val form = state.login
     val listState = rememberTransformingLazyColumnState()
+    val transformation = rememberTransformationSpec()
     val haptic = rememberClickHaptic()
     val focusManager = LocalFocusManager.current
 
@@ -138,7 +141,8 @@ fun LoginScreen(
                         actions.sendLoginCode()
                     },
                     enabled = form.phone.length == 11 && !form.sending && form.countdown <= 0,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
                 ) {
                     if (form.sending) {
                         CircularProgressIndicator(
@@ -173,7 +177,8 @@ fun LoginScreen(
                         actions.submitLogin()
                     },
                     enabled = form.phone.length == 11 && form.code.length >= 4 && !form.submitting,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation),
                     colors = ButtonDefaults.filledVariantButtonColors()
                 ) {
                     if (form.submitting) {

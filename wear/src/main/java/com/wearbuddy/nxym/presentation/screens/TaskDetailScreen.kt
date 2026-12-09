@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.focus.FocusRequester
+import androidx.wear.compose.foundation.LocalScreenIsActive
+import androidx.wear.compose.foundation.requestFocusOnHierarchyActive
 import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
 import androidx.wear.compose.material3.FilledTonalIconButton
@@ -159,7 +161,17 @@ private fun TaskConversation(
         listState.scrollToItem(conversationEndIndex, offset)
     }
     val hasConversation = state.history.isNotEmpty() || ask != null
-    LaunchedEffect(Unit) { rotaryFocus.requestFocus() }
+    // 页面重新变为活跃（首次进入 / 从文字输入页返回 / 从其他覆盖层返回）时，
+    // 等列表完成布局后再把焦点交给 rotaryScrollable。只在首帧请求一次很容易失败，
+    // 失败后表冠就再也推不动列表。
+    val screenActive = LocalScreenIsActive.current
+    LaunchedEffect(screenActive, task.id) {
+        if (!screenActive) return@LaunchedEffect
+        runCatching {
+            snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > 0 }
+            rotaryFocus.requestFocus()
+        }
+    }
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
             if (!scrolling && rotaryScrolling) {
@@ -186,6 +198,9 @@ private fun TaskConversation(
                     followLatest = false
                     false
                 }
+                // 页面重新变为活跃时自动请求焦点。之前只在首帧 requestFocus()，
+                // 从文字输入页返回或布局尚未完成时焦点会丢，表冠就再也推不动列表。
+                .requestFocusOnHierarchyActive()
                 .rotaryScrollable(RotaryScrollableDefaults.behavior(listState), rotaryFocus),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             // 给首尾消息留出空间；滚动时列表仍然铺满屏幕。

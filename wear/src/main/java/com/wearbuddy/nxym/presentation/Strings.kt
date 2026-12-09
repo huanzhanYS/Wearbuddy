@@ -162,6 +162,9 @@ interface LocalizedStrings {
     val storageData: String
     val storageChats: String
     val clearChats: String
+    val loginValidity: String
+    val loginRemaining: String
+    val loginExpiring: String
     val clearCache: String
     val cacheCleared: String
     // 通用
@@ -323,6 +326,9 @@ private object ZhStrings : LocalizedStrings {
     override val storageData = "数据"
     override val storageChats = "对话记录"
     override val clearChats = "清除对话记录"
+    override val loginValidity = "登录有效期"
+    override val loginRemaining = "剩余 %s"
+    override val loginExpiring = "登录即将到期，建议重新登录"
     override val clearCache = "清除缓存"
     override val cacheCleared = "缓存已清除"
     override val back = "返回"
@@ -483,6 +489,9 @@ private object EnStrings : LocalizedStrings {
     override val storageData = "Data"
     override val storageChats = "Chat history"
     override val clearChats = "Clear chat history"
+    override val loginValidity = "Session validity"
+    override val loginRemaining = "%s left"
+    override val loginExpiring = "Session expiring soon, sign in again"
     override val clearCache = "Clear cache"
     override val cacheCleared = "Cache cleared"
     override val back = "Back"

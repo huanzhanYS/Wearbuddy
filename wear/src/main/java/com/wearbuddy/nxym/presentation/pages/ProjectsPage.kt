@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
@@ -40,7 +42,6 @@ import com.wearbuddy.nxym.presentation.LocalStrings
 import com.wearbuddy.nxym.presentation.rememberClickHaptic
 import com.wearbuddy.nxym.vm.AppViewModel
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 
 /**
  * 第 2 页：项目。顶部「添加项目」按钮，点开新建页（名称 + 命令）；
@@ -54,6 +55,7 @@ fun ProjectsPage(
     val state by actions.ui.collectAsState()
     val s = LocalStrings.current
     val listState = rememberTransformingLazyColumnState()
+    val transformation = rememberTransformationSpec()
     val haptic = rememberClickHaptic()
     var deleting by remember { mutableStateOf<Project?>(null) }
 
@@ -64,9 +66,7 @@ fun ProjectsPage(
     ) {
         item {
             ListHeader(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    ,
+                modifier = Modifier.fillMaxWidth(),
                 transformation = null
             ) {
                 Text(s.tabProjects)
@@ -81,8 +81,8 @@ fun ProjectsPage(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    ,
-                transformation = null
+                    .transformedHeight(this, transformation),
+                transformation = SurfaceTransformation(transformation)
             ) {
                 Icon(
                     Icons.Rounded.Add,
@@ -106,10 +106,10 @@ fun ProjectsPage(
             items(state.projects, key = { it.id }) { project ->
                 ProjectCard(
                     project = project,
-                    transformation = null,
+                    transformation = SurfaceTransformation(transformation),
                     modifier = Modifier
                         .fillMaxWidth()
-                        ,
+                        .transformedHeight(this, transformation),
                     onRun = {
                         haptic()
                         actions.runProject(project.id)

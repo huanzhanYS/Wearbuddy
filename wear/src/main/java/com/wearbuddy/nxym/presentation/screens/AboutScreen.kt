@@ -38,6 +38,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.Card
+import androidx.wear.compose.material3.CardDefaults
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
@@ -58,6 +63,7 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         context.packageManager.getApplicationIcon(context.packageName).toBitmap(160, 160).asImageBitmap()
     }
     val listState = rememberTransformingLazyColumnState()
+    val transformation = rememberTransformationSpec()
     val uriHandler = LocalUriHandler.current
     val copy = rememberCopyText()
     val repository = "https://github.com/${BuildConfig.UPDATE_REPOSITORY}"
@@ -104,13 +110,16 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 }
             }
             item(key = "introduction") {
-                Column(
+                Card(
+                    onClick = {},
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .padding(horizontal = 13.dp, vertical = 12.dp)
+                        .transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 12.dp)
                 ) {
                     Text(s.appIntroTitle, style = MaterialTheme.typography.labelMedium, color = Color.White)
                     Spacer(Modifier.height(6.dp))
@@ -141,24 +150,28 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 ListHeader { Text(s.developerList) }
             }
             item(key = "developer") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.large)
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                Card(
+                    onClick = {},
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
                 ) {
-                    Image(
-                        painter = painterResource(R.drawable.developer_avatar),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(34.dp).clip(CircleShape)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("柠檬昼", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                        Text(s.developerRole, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.developer_avatar),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(34.dp).clip(CircleShape)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("柠檬昼", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                            Text(s.developerRole, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }

@@ -20,6 +20,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
@@ -29,7 +32,6 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import com.wearbuddy.nxym.data.ChatHistoryCache
 import com.wearbuddy.nxym.presentation.LocalStrings
@@ -45,6 +47,7 @@ fun StorageScreen(modifier: Modifier = Modifier) {
     val s = LocalStrings.current
     val context = LocalContext.current
     val listState = rememberTransformingLazyColumnState()
+    val transformation = rememberTransformationSpec()
     val haptic = rememberClickHaptic()
     val chatCache = remember(context) { ChatHistoryCache(context) }
     var cacheBytes by remember { mutableStateOf(dirSize(context.cacheDir)) }
@@ -65,9 +68,7 @@ fun StorageScreen(modifier: Modifier = Modifier) {
         ) {
             item {
                 ListHeader(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        ,
+                    modifier = Modifier.fillMaxWidth(),
                     transformation = null
                 ) {
                     Text(s.storageTitle)
@@ -77,10 +78,10 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                 SectionCard(
                     title = s.storageTitle,
                     shape = RoundedCornerShape(16.dp),
-                    transformation = null,
+                    transformation = SurfaceTransformation(transformation),
                     modifier = Modifier
                         .fillMaxWidth()
-                        
+                        .transformedHeight(this, transformation)
                 ) {
                     Text(
                         "${s.storageCache}: ${formatSize(cacheBytes)}",
@@ -106,8 +107,8 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        ,
-                    transformation = null
+                        .transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
                 ) {
                     Icon(
                         Icons.Rounded.Delete,
@@ -129,8 +130,8 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        ,
-                    transformation = null
+                        .transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
                 ) {
                     Icon(
                         Icons.Rounded.Delete,
@@ -151,8 +152,8 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        ,
-                    transformation = null
+                        .transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
                 ) {
                     Icon(
                         Icons.Rounded.Refresh,

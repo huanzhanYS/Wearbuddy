@@ -117,6 +117,8 @@ data class UiState(
     val connected: Boolean = false,
     val cloudError: String? = null,
     val loggedIn: Boolean = false,
+    /** 本次登录凭据的截止时间，0 表示未登录 / 无记录。 */
+    val loginExpiresAt: Long = 0L,
     val nickname: String = "",
     val avatarUrl: String = "",
     val phone: String = "",
@@ -184,6 +186,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(
         UiState(
             loggedIn = settings.isLoggedIn,
+            loginExpiresAt = if (settings.isLoggedIn) settings.sessionExpiresAt else 0L,
             nickname = settings.nickname,
             phone = settings.accountHint,
             selectedModel = settings.selectedModel,
@@ -238,6 +241,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update {
             it.copy(
                 loggedIn = settings.isLoggedIn,
+                loginExpiresAt = if (settings.isLoggedIn) settings.sessionExpiresAt else 0L,
                 nickname = settings.nickname,
                 phone = settings.accountHint,
                 avatarUrl = "",
@@ -904,6 +908,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 overlay = null,
                 login = LoginForm(),
+                loggedIn = false,
+                loginExpiresAt = 0L,
                 usage = null,
                 projects = projectStore.load(),
                 artifactPreviews = emptyMap(),
@@ -919,7 +925,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         (repo as? CloudTaskRepository)?.close()
         repo = buildRepo()
         bindRepo()
-        _ui.update { it.copy(overlay = null, login = LoginForm()) }
+        _ui.update { it.copy(overlay = null, login = LoginForm(), loggedIn = false, loginExpiresAt = 0L) }
         showToast("登录已过期，请重新登录")
     }
 
@@ -947,6 +953,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 overlay = null,
                 login = LoginForm(),
+                loggedIn = true,
+                loginExpiresAt = settings.sessionExpiresAt,
                 toast = toastText ?: "登录成功，已直连 WorkBuddy 云端"
             )
         }

@@ -18,6 +18,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Icon
@@ -25,7 +28,6 @@ import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListSubHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import com.wearbuddy.nxym.presentation.FieldInput
 import com.wearbuddy.nxym.presentation.LocalStrings
@@ -41,6 +43,7 @@ fun AddProjectScreen(
 ) {
     val s = LocalStrings.current
     val listState = rememberTransformingLazyColumnState()
+    val transformation = rememberTransformationSpec()
     val haptic = rememberClickHaptic()
     var name by remember { mutableStateOf("") }
     var command by remember { mutableStateOf("") }
@@ -118,8 +121,8 @@ fun AddProjectScreen(
                     enabled = name.isNotBlank() && command.isNotBlank(),
                     modifier = Modifier
                         .fillMaxWidth()
-                        ,
-                    transformation = null
+                        .transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
                 ) {
                     Icon(
                         Icons.Rounded.Add,

@@ -194,11 +194,13 @@ fun SettingRow(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     value: String? = null,
+    transformation: androidx.wear.compose.material3.SurfaceTransformation? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
     val haptic = rememberClickHaptic()
     androidx.wear.compose.material3.FilledTonalButton(
-        onClick = { haptic(); onClick() }, modifier = modifier.fillMaxWidth()
+        onClick = { haptic(); onClick() }, modifier = modifier.fillMaxWidth(),
+        transformation = transformation
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

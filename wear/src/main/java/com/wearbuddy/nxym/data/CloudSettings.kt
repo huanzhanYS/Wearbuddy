@@ -37,6 +37,33 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
         get() = prefs.getString(KEY_NICKNAME, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_NICKNAME, value.trim()).apply()
 
+    /** 本次登录成功的时间（毫秒）。 */
+    var loginAt: Long
+        get() = prefs.getLong(KEY_LOGIN_AT, 0L)
+        private set(value) = prefs.edit().putLong(KEY_LOGIN_AT, value).apply()
+
+    /** 本次登录凭据的截止时间（毫秒），由 [SessionValidity] 计算。 */
+    var loginExpiresAt: Long
+        get() = prefs.getLong(KEY_LOGIN_EXPIRES_AT, 0L)
+        private set(value) = prefs.edit().putLong(KEY_LOGIN_EXPIRES_AT, value).apply()
+
+    /**
+     * 界面展示用的有效期。旧版本登录的账号没有记录过时间，
+     * 首次读取时按当前时间补一份（升级后重新开始计时），避免显示 0 或负数。
+     */
+    val sessionExpiresAt: Long
+        get() {
+            val saved = loginExpiresAt
+            if (saved > 0L) return saved
+            val startedAt = loginAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+            val expires = SessionValidity.expiresAt(startedAt, cookies.latestExpiry())
+            prefs.edit()
+                .putLong(KEY_LOGIN_AT, startedAt)
+                .putLong(KEY_LOGIN_EXPIRES_AT, expires)
+                .apply()
+            return expires
+        }
+
     /** 已登录且本机确实还留着凭据，才算真正可用。 */
     val isLoggedIn: Boolean get() = loggedIn && cookies.hasAny()
 
@@ -103,9 +130,13 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
 
     /** 原生登录成功后落盘：cookie 已由 [CookieStore] 逐条收集。 */
     fun saveSession(account: String = "", nickname: String = "") {
+        val now = System.currentTimeMillis()
+        val expires = SessionValidity.expiresAt(now, cookies.latestExpiry())
         prefs.edit()
             .putBoolean(KEY_LOGGED_IN, true)
             .putString(KEY_ACCOUNT, account.trim())
+            .putLong(KEY_LOGIN_AT, now)
+            .putLong(KEY_LOGIN_EXPIRES_AT, expires)
             .apply()
         if (nickname.isNotBlank()) this.nickname = nickname
     }
@@ -116,6 +147,8 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
             .putBoolean(KEY_LOGGED_IN, false)
             .putString(KEY_ACCOUNT, "")
             .putString(KEY_NICKNAME, "")
+            .remove(KEY_LOGIN_AT)
+            .remove(KEY_LOGIN_EXPIRES_AT)
             .apply()
     }
 
@@ -156,6 +189,9 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
 
         /** 个人账号的企业 ID（模型列表接口的兜底取值，与 web 端一致）。 */
         const val ENTERPRISE_PERSONAL = "personal"
+
+        const val KEY_LOGIN_AT = "login_at"
+        const val KEY_LOGIN_EXPIRES_AT = "login_expires_at"
 
         const val THEME_BLUE = "blue"
         const val THEME_GREEN = "green"

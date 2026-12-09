@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.wear.compose.material3.RadioButton
 import androidx.wear.compose.material3.SwitchButton
+import com.wearbuddy.nxym.data.SessionValidity
 import com.wearbuddy.nxym.presentation.theme.colorSchemeOf
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.EventAvailable
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,6 +57,9 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import kotlinx.coroutines.delay
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
@@ -99,6 +104,7 @@ fun SettingsPage(
 internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Modifier = Modifier, onCheckUpdate: () -> Unit = {}) {
     val s = LocalStrings.current
     val listState = rememberTransformingLazyColumnState()
+    val transformation = rememberTransformationSpec()
     val haptic = rememberClickHaptic()
     val context = LocalContext.current
     val notifications = remember(context) { TaskNotifications(context) }
@@ -114,9 +120,7 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
         ) {
             item {
                 ListHeader(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        ,
+                    modifier = Modifier.fillMaxWidth(),
                     transformation = null
                 ) {
                     Text(s.tabSettings)
@@ -127,10 +131,10 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
             if (!state.loggedIn) {
                 item {
                     LoginCard(
-                        transformation = null,
+                        transformation = SurfaceTransformation(transformation),
                         modifier = Modifier
                             .fillMaxWidth()
-                            ,
+                            .transformedHeight(this, transformation),
                         onClick = {
                             haptic()
                             actions.openLogin()
@@ -143,39 +147,51 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                     ProfileCard(
                         onClick = actions::openAccounts,
                         state = state,
-                        transformation = null,
+                        transformation = SurfaceTransformation(transformation),
                         modifier = Modifier
                             .fillMaxWidth()
-                            
+                            .transformedHeight(this, transformation)
                     )
                 }
-            item { SettingRow(if (state.language == "zh") "账号管理" else "Accounts", { actions.openAccounts() }, icon = Icons.Rounded.Person) }
+            item { SettingRow(if (state.language == "zh") "账号管理" else "Accounts", { actions.openAccounts() }, icon = Icons.Rounded.Person,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
+                ) }
                 // 版本（套餐）框
                 item {
                     PlanCard(
                         onClick = actions::openAccounts,
                         state = state,
-                        transformation = null,
+                        transformation = SurfaceTransformation(transformation),
                         modifier = Modifier
                             .fillMaxWidth()
-                            
+                            .transformedHeight(this, transformation)
                     )
                 }
                 // 积分框
                 item {
                     PointsCard(
                         state = state,
-                        transformation = null,
+                        transformation = SurfaceTransformation(transformation),
                         modifier = Modifier
                             .fillMaxWidth()
-                            
+                            .transformedHeight(this, transformation)
                     )
                 }
                 // 每个偏好是独立圆弧行，避免一个大容器包住全部设置。
-                item { SettingRow(s.theme, { dialog = "theme" }, icon = Icons.Rounded.Palette, value = themeName(state.themeColor)) }
+                item { SettingRow(s.theme, { dialog = "theme" }, icon = Icons.Rounded.Palette, value = themeName(state.themeColor),
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
+                ) }
                 item { SettingRow(s.language, { dialog = "language" }, icon = Icons.Rounded.Language,
-                    value = if (state.language == CloudSettings.LANG_EN) s.langEn else s.langZh) }
-                item { SettingRow(s.fontSize, { dialog = "font" }, icon = Icons.Rounded.FontDownload, value = fontName(state.fontScale)) }
+                    value = if (state.language == CloudSettings.LANG_EN) s.langEn else s.langZh,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
+                ) }
+                item { SettingRow(s.fontSize, { dialog = "font" }, icon = Icons.Rounded.FontDownload, value = fontName(state.fontScale),
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
+                ) }
                 item {
                     SettingRow(s.taskCompleteNotifications, {
                         notifications.createChannel(state.language)
@@ -183,13 +199,17 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                             notifications.markRequested()
                             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else notifications.openSettings()
-                    }, icon = Icons.Rounded.Notifications)
+                    }, icon = Icons.Rounded.Notifications,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
+                )
                 }
                 item {
                     SwitchButton(
                         checked = state.ttsEnabled,
                         onCheckedChange = actions::setTtsEnabled,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation),
                         icon = { Icon(Icons.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                         label = { Text(s.ttsSetting) }
                     )
@@ -198,23 +218,40 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                     SwitchButton(
                         checked = state.hapticsEnabled,
                         onCheckedChange = actions::setHapticsEnabled,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation),
                         icon = { Icon(Icons.Rounded.Vibration, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                         label = { Text(s.hapticsSetting) }
                     )
                 }
-                item { SettingRow(s.artifactsTitle, { actions.openArtifacts() }, icon = Icons.Rounded.Folder) }
-                item { SettingRow(s.sessionsTitle, { actions.openSessions() }, icon = Icons.Rounded.History) }
-                item { SettingRow(s.agentsTitle, { actions.openAgents() }, icon = Icons.Rounded.SmartToy) }
+                item { SettingRow(s.artifactsTitle, { actions.openArtifacts() }, icon = Icons.Rounded.Folder,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
+                ) }
+                item { SettingRow(s.sessionsTitle, { actions.openSessions() }, icon = Icons.Rounded.History,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
+                ) }
+                item { SettingRow(s.agentsTitle, { actions.openAgents() }, icon = Icons.Rounded.SmartToy,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
+                ) }
                 item { SettingRow(s.checkinTitle, { actions.openCheckin() }, icon = Icons.Rounded.EventAvailable,
                     value = state.checkin?.takeIf { it.active }?.let { info ->
                         if (info.todayCheckedIn) s.checkinTodayDone else s.checkinTodayTodo
-                    }) }
-                item { SettingRow(s.storageSetting, { actions.openStorage() }, icon = Icons.Rounded.Storage) }
+                    },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
+                ) }
+                item { SettingRow(s.storageSetting, { actions.openStorage() }, icon = Icons.Rounded.Storage,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
+                ) }
                 item {
                     Button(
                         onClick = actions::openCloudTools,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation),
                         colors = androidx.wear.compose.material3.ButtonDefaults.filledTonalButtonColors(),
                         icon = { Icon(Icons.Rounded.Apps, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                         label = { Text(s.cloudTools) }
@@ -224,22 +261,29 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                     PlaceholderCard(
                         title = s.memoryBank,
                         icon = Icons.Rounded.Memory,
-                        transformation = null,
+                        transformation = SurfaceTransformation(transformation),
                         modifier = Modifier
                             .fillMaxWidth()
-                            ,
+                            .transformedHeight(this, transformation),
                         onClick = { dialog = "unsupported" }
                     )
                 }
-                item { SettingRow(s.growthPlan, actions::openGrowthPlan, icon = Icons.Rounded.School) }
+                item { SettingRow(s.growthPlan, actions::openGrowthPlan, icon = Icons.Rounded.School,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
+                ) }
 
             }
-            item { SettingRow(if (state.language == "zh") "检测更新" else "Check for updates", onCheckUpdate, icon = Icons.Rounded.SystemUpdate) }
+            item { SettingRow(if (state.language == "zh") "检测更新" else "Check for updates", onCheckUpdate, icon = Icons.Rounded.SystemUpdate,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
+                ) }
             // 留出间隔，文字在圆弧按钮内上下居中；未登录也可查看关于。
             item {
                 FilledTonalButton(
                     onClick = { haptic(); actions.openAbout() },
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                    modifier = Modifier.fillMaxWidth().height(52.dp).transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
                 ) {
                     Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.size(6.dp))
@@ -256,8 +300,8 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            ,
-                        transformation = null
+                            .transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation)
                     ) {
                         Icon(
                             Icons.Rounded.Logout,
@@ -392,6 +436,11 @@ private fun ProfileCard(
     transformation: SurfaceTransformation?,
     modifier: Modifier = Modifier
 ) {
+    val s = LocalStrings.current
+    val remaining = rememberLoginRemaining(state.loginExpiresAt)
+    val expiring = state.loginExpiresAt > 0L &&
+        (SessionValidity.isExpired(state.loginExpiresAt) || SessionValidity.isExpiring(state.loginExpiresAt))
+    val validity = SessionValidity.format(remaining, state.language == CloudSettings.LANG_ZH)
     val initial = state.nickname.take(1).ifBlank { state.phone.takeLast(1).ifBlank { "W" } }
     Card(
         onClick = onClick,
@@ -417,6 +466,15 @@ private fun ProfileCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
+                if (state.loginExpiresAt > 0L) {
+                    Text(
+                        s.loginRemaining.replace("%s", validity),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (expiring) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.primary,
+                        maxLines = 1
+                    )
+                }
             }
             Icon(
                 Icons.Rounded.Person,
@@ -578,4 +636,18 @@ private fun OptionDialog(
             }
         }
     )
+}
+
+/** 每 30 秒刷新一次的登录剩余时间；只在已登录时启动。 */
+@Composable
+private fun rememberLoginRemaining(expiresAt: Long): Long {
+    var now by remember(expiresAt) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(expiresAt) {
+        if (expiresAt <= 0L) return@LaunchedEffect
+        while (true) {
+            delay(30_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    return if (expiresAt <= 0L) 0L else (expiresAt - now).coerceAtLeast(0L)
 }

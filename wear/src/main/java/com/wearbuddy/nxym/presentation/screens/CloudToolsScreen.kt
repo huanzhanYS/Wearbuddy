@@ -30,6 +30,9 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
@@ -106,9 +109,12 @@ private val menu = listOf(
 internal fun CloudToolsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val s = LocalStrings.current
     val english = s === stringsOf(CloudSettings.LANG_EN)
+    val transformation = rememberTransformationSpec()
     CloudList(s.cloudTools, modifier) {
         items(menu, key = { it.name }) { tool ->
-            FilledTonalButton(onClick = { actions.openCloudTool(tool) }, modifier = Modifier.fillMaxWidth()) {
+            FilledTonalButton(onClick = { actions.openCloudTool(tool) },
+                modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                transformation = SurfaceTransformation(transformation)) {
                 Text(tool.title(english))
             }
         }
@@ -142,6 +148,7 @@ internal fun CloudToolScreen(
     var pending by remember { mutableStateOf<CloudCommand?>(null) }
     val revisions by actions.cloudRevisions.collectAsState()
     val revision = revisions[tool]
+    val transformation = rememberTransformationSpec()
     var appliedRevision by remember { mutableStateOf(revision) }
     val searchLabel = if (tool == CloudTool.Documents) {
         if (english) "Search documents" else "搜索文档"
@@ -193,7 +200,9 @@ internal fun CloudToolScreen(
     CloudList(selected?.title ?: tool.title(english), modifier) {
         if (selected == null) {
             if (tool == CloudTool.PluginMarket || tool == CloudTool.Documents) item {
-                Button(onClick = textInput, enabled = !loading && !busy, modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = textInput, enabled = !loading && !busy,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)) {
                     Text(query.ifBlank { searchLabel }, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -209,13 +218,16 @@ internal fun CloudToolScreen(
             if (tool == CloudTool.Messages && entries.any { CloudCommand.MarkRead in it.commands }) item {
                 FilledTonalButton(
                     onClick = { pending = CloudCommand.MarkAllRead },
-                    enabled = !loading && !busy, modifier = Modifier.fillMaxWidth()
+                    enabled = !loading && !busy,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
                 ) { Text(CloudCommand.MarkAllRead.label(english)) }
             }
             items(entries, key = { it.id }) { row ->
                 Button(
                     onClick = { actions.openCloudEntry(destination, row) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation),
                     label = { Text(row.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = row.summary.takeIf(String::isNotBlank)?.let { summary ->
                         { Text(summary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -226,7 +238,9 @@ internal fun CloudToolScreen(
                 item { EmptyHint(if (english) "No entries yet" else "暂无记录") }
             }
             if (!loading && loadError == null && next != null) item {
-                FilledTonalButton(onClick = { cursor = next }, modifier = Modifier.fillMaxWidth()) {
+                FilledTonalButton(onClick = { cursor = next },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)) {
                     Text(if (english) "Load more" else "加载更多")
                 }
             }
@@ -238,7 +252,9 @@ internal fun CloudToolScreen(
             items(selected.commands, key = { it.name }) { command ->
                 FilledTonalButton(
                     onClick = { pending = command },
-                    enabled = !loading && !busy && loadError == null, modifier = Modifier.fillMaxWidth()
+                    enabled = !loading && !busy && loadError == null,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
                 ) { Text(command.label(english)) }
             }
             val children = when (tool) {
@@ -252,7 +268,8 @@ internal fun CloudToolScreen(
                 FilledTonalButton(
                     onClick = { actions.openCloudTool(child, selected) },
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
                 ) { Text(child.title(english)) }
             }
             if (selected.website.isNotBlank()) item {
@@ -262,7 +279,8 @@ internal fun CloudToolScreen(
                     } catch (_: IllegalArgumentException) {
                         actionMessage = if (english) "Open this file in Tencent Docs" else "请在腾讯文档打开此文件"
                     }
-                }, modifier = Modifier.fillMaxWidth()) { Text(if (english) "Open document" else "打开文档") }
+                }, modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)) { Text(if (english) "Open document" else "打开文档") }
             }
         }
 
@@ -274,7 +292,9 @@ internal fun CloudToolScreen(
         loadError?.let { message ->
             item { EmptyHint(message) }
             item {
-                FilledTonalButton(onClick = { version++ }, modifier = Modifier.fillMaxWidth()) { Text(s.retry) }
+                FilledTonalButton(onClick = { version++ },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)) { Text(s.retry) }
             }
         }
         actionMessage?.let { message -> item { EmptyHint(message) } }

@@ -34,6 +34,18 @@ class CookieStore(context: Context, preferenceName: String = "wearbuddy") {
     /** 是否还持有任何 cookie（用于判断登录凭据是否真的还在本机）。 */
     fun hasAny(): Boolean = entries.values.any { it.value.isNotEmpty() }
 
+    /**
+     * 所有 cookie 中最晚的过期时间；全是会话 cookie（无 Max-Age）时返回 null。
+     * 登录时效倒计时用它作为「服务端认可的最长凭据有效期」。
+     */
+    fun latestExpiry(): Long? {
+        val now = System.currentTimeMillis()
+        return entries.values
+            .map { it.expiresAt }
+            .filter { it != NO_EXPIRY && it > now }
+            .maxOrNull()
+    }
+
     /** 组装 `Cookie` 头：只带路径匹配且未过期的，长路径优先（浏览器语义）。 */
     fun header(url: String): String? {
         val path = requestPath(url)

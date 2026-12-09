@@ -45,6 +45,9 @@ import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.FilledTonalButton
@@ -52,7 +55,6 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import com.wearbuddy.nxym.presentation.plus
 import com.wearbuddy.nxym.presentation.LocalStrings
@@ -77,6 +79,7 @@ fun ComposeScreen(
     val clipboard = LocalClipboardManager.current
     val haptic = rememberClickHaptic()
     val listState = rememberTransformingLazyColumnState()
+    val transformation = rememberTransformationSpec()
 
     val text = if (taskId == null) state.draft else state.replyDraft
     val setText = if (taskId == null) actions::setDraft else actions::setReplyDraft
@@ -199,8 +202,8 @@ fun ComposeScreen(
                         haptic()
                         attachments = attachments.filterNot { it.uri == att.uri }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    transformation = null
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -231,6 +234,7 @@ fun ComposeScreen(
 
             // 语音输入｜图片（去掉表情）
             item {
+                val listScope = this
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)
@@ -240,9 +244,9 @@ fun ComposeScreen(
                             haptic()
                             startVoice()
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).transformedHeight(listScope, transformation),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        transformation = null
+                        transformation = SurfaceTransformation(transformation)
                     ) {
                         Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
@@ -253,9 +257,9 @@ fun ComposeScreen(
                             haptic()
                             runCatching { imageLauncher.launch(Intent(context, com.wearbuddy.nxym.presentation.FilePickerActivity::class.java).setType("image/*")) }
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).transformedHeight(listScope, transformation),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        transformation = null
+                        transformation = SurfaceTransformation(transformation)
                     ) {
                         Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
@@ -271,8 +275,8 @@ fun ComposeScreen(
                         haptic()
                         runCatching { fileLauncher.launch(Intent(context, com.wearbuddy.nxym.presentation.FilePickerActivity::class.java).setType("*/*")) }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    transformation = null
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
                 ) {
                     Icon(Icons.Rounded.InsertDriveFile, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -282,6 +286,7 @@ fun ComposeScreen(
 
             // 粘贴｜换行
             item {
+                val listScope = this
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)
@@ -292,9 +297,9 @@ fun ComposeScreen(
                             val clip = clipboard.getText()?.toString().orEmpty()
                             if (clip.isNotEmpty()) setText(text + clip)
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).transformedHeight(listScope, transformation),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        transformation = null
+                        transformation = SurfaceTransformation(transformation)
                     ) {
                         Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
@@ -305,9 +310,9 @@ fun ComposeScreen(
                             haptic()
                             setText(text + "\n")
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).transformedHeight(listScope, transformation),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        transformation = null
+                        transformation = SurfaceTransformation(transformation)
                     ) {
                         Icon(Icons.Rounded.KeyboardReturn, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
