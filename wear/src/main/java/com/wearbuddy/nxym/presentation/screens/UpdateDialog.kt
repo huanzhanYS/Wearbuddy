@@ -16,7 +16,6 @@ import com.wearbuddy.nxym.BuildConfig
 import com.wearbuddy.nxym.data.ApkInstaller
 import com.wearbuddy.nxym.data.InstallMode
 import com.wearbuddy.nxym.data.InstallPreferences
-import com.wearbuddy.nxym.data.ShizukuAccess
 import com.wearbuddy.nxym.vm.UpdateState
 import com.wearbuddy.nxym.vm.UpdateViewModel
 
