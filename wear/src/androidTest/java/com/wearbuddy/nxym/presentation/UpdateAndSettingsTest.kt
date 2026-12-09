@@ -43,7 +43,7 @@ class UpdateAndSettingsTest {
         val release = AppRelease("1.0.10", "修复连接\n新增文件选择\n更新账号管理", "https://example.invalid", 100, "a".repeat(64))
         var downloaded by mutableLongStateOf(42)
         compose.setContent { WearbuddyTheme { AppScaffold {
-            UpdatePrompt(UpdateState(visible = true, release = release, downloading = true, bytes = downloaded), {}, {})
+            UpdatePrompt(UpdateState(visible = true, release = release, downloading = true, bytes = downloaded), null, {}, {})
         } } }
         compose.onNodeWithText("新版本 1.0.10").assertExists()
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("正在下载 42%"))

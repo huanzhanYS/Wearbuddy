@@ -31,6 +31,9 @@ import com.wearbuddy.nxym.data.RemoteModel
 import com.wearbuddy.nxym.data.SandboxEntry
 import com.wearbuddy.nxym.data.SessionExpiredException
 import com.wearbuddy.nxym.data.ChatHistoryCache
+import com.wearbuddy.nxym.data.InstallMode
+import com.wearbuddy.nxym.data.InstallPreferences
+import com.wearbuddy.nxym.data.ShizukuAccess
 import com.wearbuddy.nxym.data.Task
 import com.wearbuddy.nxym.data.TaskRepository
 import com.wearbuddy.nxym.data.TaskStatus
@@ -162,6 +165,10 @@ data class UiState(
     val fontScale: String = CloudSettings.FONT_STANDARD,
     val ttsEnabled: Boolean = false,
     val hapticsEnabled: Boolean = true,
+    /** 应用内安装方式：auto / silent / system。 */
+    val installMode: String = InstallMode.AUTO.key,
+    /** Shizuku 状态：absent / stopped / denied / ready。 */
+    val shizukuState: String = "absent",
     // 登录表单
     val login: LoginForm = LoginForm()
 ) {
@@ -180,6 +187,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var loginSettings: CloudSettings? = null
     private val projectStore = ProjectStore(app)
 
+    /** 安装方式偏好（设备级，不随账号变化）。 */
+    private val installPrefs = InstallPreferences(app)
+
     /** 已读对话的本地记录，打开会话时先用它铺满界面。 */
     private val chatCache = ChatHistoryCache(app)
 
@@ -195,6 +205,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             fontScale = settings.fontScale,
             ttsEnabled = settings.ttsEnabled,
             hapticsEnabled = settings.hapticsEnabled,
+            installMode = installPrefs.mode.key,
+            shizukuState = ShizukuAccess.state(app).name.lowercase(),
             projects = projectStore.load()
         )
     )
@@ -223,6 +235,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (settings.isLoggedIn) loadUsage()
         // 启动即按保留期清理已读对话的本地记录，未登录时同样执行（内部 24 小时节流）。
         viewModelScope.launch(Dispatchers.IO) { runCatching { chatCache.pruneIfDue() } }
+        // Shizuku 探测涉及 binder，放到后台线程。
+        viewModelScope.launch(Dispatchers.IO) { refreshShizukuState() }
     }
 
     override fun onCleared() {
@@ -998,6 +1012,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setHapticsEnabled(enabled: Boolean) {
         settings.hapticsEnabled = enabled
         _ui.update { it.copy(hapticsEnabled = enabled) }
+    }
+
+    // ---------- 应用内安装 ----------
+
+    fun setInstallMode(mode: String) {
+        val parsed = InstallMode.of(mode)
+        installPrefs.mode = parsed
+        _ui.update { it.copy(installMode = parsed.key) }
+    }
+
+    /** 每次进设置页重新探测：Shizuku 可能刚启动或刚被系统停掉。 */
+    fun refreshShizukuState() {
+        val state = when (ShizukuAccess.state(getApplication())) {
+            ShizukuAccess.State.ABSENT -> "absent"
+            ShizukuAccess.State.STOPPED -> "stopped"
+            ShizukuAccess.State.DENIED -> "denied"
+            ShizukuAccess.State.READY -> "ready"
+        }
+        _ui.update { it.copy(shizukuState = state) }
+    }
+
+    fun requestShizukuPermission() {
+        ShizukuAccess.requestPermission { refreshShizukuState() }
     }
 
     // ---------- 导航 / 生命周期 ----------

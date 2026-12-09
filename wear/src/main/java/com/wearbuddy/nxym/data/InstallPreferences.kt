@@ -1,0 +1,86 @@
+package com.wearbuddy.nxym.data
+
+import android.content.Context
+
+/**
+ * 应用内安装方式。
+ *
+ * - [AUTO]：Shizuku 可用就走静默安装，不可用自动退回系统安装器；
+ * - [SILENT]：只用 Shizuku 静默安装，不可用时给出明确提示，不弹系统安装器；
+ * - [SYSTEM]：始终交给系统安装器（会弹出确认界面）。
+ */
+internal enum class InstallMode(val key: String) {
+    AUTO("auto"), SILENT("silent"), SYSTEM("system");
+
+    companion object {
+        fun of(value: String?): InstallMode = entries.firstOrNull { it.key == value } ?: AUTO
+    }
+}
+
+/**
+ * 安装偏好与安装回执。属于设备而不是账号，所以单独放一个 preferences 文件，
+ * 切换账号后不变。
+ */
+internal class InstallPreferences(context: Context) {
+    private val prefs = context.applicationContext
+        .getSharedPreferences("wearbuddy_device", Context.MODE_PRIVATE)
+
+    var mode: InstallMode
+        get() = InstallMode.of(prefs.getString(KEY_MODE, null))
+        set(value) = prefs.edit().putString(KEY_MODE, value.key).apply()
+
+    /** 静默安装会结束当前进程，安装完成后尝试自动回到应用。 */
+    var relaunchAfterInstall: Boolean
+        get() = prefs.getBoolean(KEY_RELAUNCH, true)
+        set(value) = prefs.edit().putBoolean(KEY_RELAUNCH, value).apply()
+
+    /** 正在安装的目标版本号；下次启动时用它判断"装完了没有"。 */
+    var pendingVersion: String
+        get() = prefs.getString(KEY_PENDING_VERSION, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_PENDING_VERSION, value).apply()
+
+    var pendingAt: Long
+        get() = prefs.getLong(KEY_PENDING_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_PENDING_AT, value).apply()
+
+    /** 系统安装器 / 会话安装最近一次回执（状态码 + 原因），用于启动后提示。 */
+    var lastInstallStatus: Int
+        get() = prefs.getInt(KEY_LAST_STATUS, STATUS_NONE)
+        set(value) = prefs.edit().putInt(KEY_LAST_STATUS, value).apply()
+
+    var lastInstallMessage: String
+        get() = prefs.getString(KEY_LAST_MESSAGE, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_LAST_MESSAGE, value).apply()
+
+    fun markPending(version: String) {
+        prefs.edit()
+            .putString(KEY_PENDING_VERSION, version)
+            .putLong(KEY_PENDING_AT, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun clearPending() {
+        prefs.edit().remove(KEY_PENDING_VERSION).remove(KEY_PENDING_AT).apply()
+    }
+
+    fun recordResult(status: Int, message: String?) {
+        prefs.edit()
+            .putInt(KEY_LAST_STATUS, status)
+            .putString(KEY_LAST_MESSAGE, message.orEmpty().take(300))
+            .apply()
+    }
+
+    fun clearResult() {
+        prefs.edit().remove(KEY_LAST_STATUS).remove(KEY_LAST_MESSAGE).apply()
+    }
+
+    companion object {
+        const val STATUS_NONE = Int.MIN_VALUE
+        private const val KEY_MODE = "install_mode"
+        private const val KEY_RELAUNCH = "install_relaunch"
+        private const val KEY_PENDING_VERSION = "install_pending_version"
+        private const val KEY_PENDING_AT = "install_pending_at"
+        private const val KEY_LAST_STATUS = "install_last_status"
+        private const val KEY_LAST_MESSAGE = "install_last_message"
+    }
+}

@@ -1,0 +1,171 @@
+package com.wearbuddy.nxym.data
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.FileProvider
+import com.wearbuddy.nxym.BuildConfig
+import java.io.File
+
+/**
+ * 应用内安装新版本，三条通道按能力从强到弱排列（参考微思应用商店、Obtanium 的做法）：
+ *
+ * 1. **Shizuku 静默安装**：借 shell（uid 2000）执行 `pm install -r -d -t`，系统不会弹确认框。
+ *    安装包先 `cat` 进 `/data/local/tmp` 再交给 pm，避免应用私有目录 shell 读不到；
+ * 2. **PackageInstaller 会话**：以自身身份提交安装会话，能拿到失败原因（签名冲突、空间不足等），
+ *    比裸 `ACTION_VIEW` 更可控；
+ * 3. **ACTION_VIEW + FileProvider**：老系统或厂商安装器兜底。
+ *
+ * 更新自身时系统会在安装前结束当前进程，因此静默通道拿不到返回值属于正常情况，
+ * 结果由下次启动时的版本比对确认（见 [InstallPreferences.pendingVersion]）。
+ */
+internal object ApkInstaller {
+    const val ACTION_INSTALL_RESULT = "com.wearbuddy.nxym.action.INSTALL_RESULT"
+    private const val REMOTE_APK = "/data/local/tmp/wearbuddy-update.apk"
+
+    /** 安装包预检结论。[error] 为空表示可以安装。 */
+    data class Check(val error: String? = null) {
+        val passed: Boolean get() = error == null
+    }
+
+    data class Silent(val ok: Boolean, val message: String)
+
+    fun canInstallSilently(): Boolean = ShizukuAccess.hasPermission()
+
+    /**
+     * 包名、版本、签名三重校验。三项都过才允许安装，避免把别的包或他人签名的包推给系统。
+     */
+    fun verify(context: Context, apk: File): Check {
+        if (!apk.isFile || apk.length() <= 0L) return Check("安装包不存在，请重新下载")
+        val manager = context.packageManager
+        @Suppress("DEPRECATION")
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        @Suppress("DEPRECATION")
+        val archive = manager.getPackageArchiveInfo(apk.absolutePath, flags)
+            ?: return Check("无法解析安装包，文件可能已损坏")
+        if (archive.packageName != context.packageName) return Check("安装包包名不匹配")
+        @Suppress("DEPRECATION")
+        val version = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            archive.longVersionCode
+        } else {
+            archive.versionCode.toLong()
+        }
+        if (version <= BuildConfig.VERSION_CODE) return Check("安装包版本不高于当前版本")
+        @Suppress("DEPRECATION")
+        val current = manager.getPackageInfo(context.packageName, flags)
+        @Suppress("DEPRECATION")
+        val expected = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            current.signingInfo?.apkContentsSigners
+        } else {
+            current.signatures
+        }
+        @Suppress("DEPRECATION")
+        val actual = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            archive.signingInfo?.apkContentsSigners
+        } else {
+            archive.signatures
+        }
+        if (expected == null || actual == null || expected.toSet() != actual.toSet()) {
+            return Check("安装包签名与当前版本不一致，无法覆盖安装")
+        }
+        return Check()
+    }
+
+    /**
+     * Shizuku 静默安装。调用前应先 [verify]。
+     *
+     * @param relaunch 安装结束后尝试自动把应用拉回前台（手表上少点一次图标）。
+     */
+    fun silentInstall(context: Context, apk: File, relaunch: Boolean): Silent {
+        if (!ShizukuAccess.hasPermission()) return Silent(false, "Shizuku 未授权，无法静默安装")
+        if (!apk.isFile) return Silent(false, "安装包不存在")
+        // 清掉上次可能残留的临时包，避免空间堆积。
+        ShizukuAccess.exec("rm -f $REMOTE_APK")
+        if (!ShizukuAccess.copyToRemote(apk, REMOTE_APK)) {
+            return Silent(false, "无法把安装包交给 Shizuku，可改用系统安装器")
+        }
+        if (relaunch) {
+            // 安装会结束当前进程，先安排一次延迟拉起；失败也只是回到桌面，不影响安装。
+            ShizukuAccess.spawnDetached(
+                "am start -n ${context.packageName}/.presentation.MainActivity",
+                delayMs = 15_000
+            )
+        }
+        val result = ShizukuAccess.exec("pm install -r -d -t $REMOTE_APK; echo EXIT:\$?", 180_000)
+        ShizukuAccess.exec("rm -f $REMOTE_APK")
+        if (result == null) return Silent(false, "Shizuku 执行失败，可改用系统安装器")
+        return when (val code = parseExitCode(result.output)) {
+            0 -> Silent(true, "已通过 Shizuku 完成安装")
+            // 进程被系统结束，命令没来得及回显，通常意味着已在安装。
+            null -> Silent(true, "安装已开始，应用即将重启")
+            else -> Silent(false, explain(result.output, code))
+        }
+    }
+
+    /** 用 PackageInstaller 会话提交安装，结果通过 [InstallResultReceiver] 回执。 */
+    fun sessionInstall(context: Context, apk: File): Boolean = runCatching {
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(context.packageName)
+            setSize(apk.length())
+        }
+        val id = installer.createSession(params)
+        installer.openSession(id).use { session ->
+            session.openWrite("base.apk", 0, apk.length()).use { output ->
+                apk.inputStream().use { it.copyTo(output) }
+                session.fsync(output)
+            }
+            val intent = Intent(context, InstallResultReceiver::class.java).setAction(ACTION_INSTALL_RESULT)
+            val flags = pendingIntentFlags()
+            val pending = android.app.PendingIntent.getBroadcast(context, id, intent, flags)
+            session.commit(pending.intentSender)
+        }
+        true
+    }.getOrDefault(false)
+
+    private fun pendingIntentFlags(): Int =
+        android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) android.app.PendingIntent.FLAG_MUTABLE else 0
+
+    /** 交给系统安装器界面，用户确认后安装。 */
+    fun launchInstaller(context: Context, apk: File): Boolean = runCatching {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", apk)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+
+    /** 从 `pm install` 输出里取 `EXIT:` 后的返回码；被系统结束（无回显）时为 null。 */
+    fun parseExitCode(output: String): Int? = output.lineSequence()
+        .map { it.trim() }
+        .firstOrNull { it.startsWith("EXIT:") }
+        ?.removePrefix("EXIT:")
+        ?.trim()
+        ?.toIntOrNull()
+
+    /** 把 pm 的英文失败原因翻译成手表上能看懂的提示。 */
+    fun explain(output: String, code: Int): String {
+        val raw = output.trim().lines().firstOrNull { it.contains("Failure") || it.contains("Error") }
+            ?: output.trim().lines().lastOrNull().orEmpty()
+        return when {
+            output.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") || output.contains("INSTALL_FAILED_ALREADY_EXISTS") ->
+                "签名或版本不兼容，无法覆盖安装"
+            output.contains("INSTALL_FAILED_VERSION_DOWNGRADE") -> "安装包版本低于已安装版本"
+            output.contains("INSTALL_FAILED_INSUFFICIENT_STORAGE") -> "手表存储空间不足，清理后重试"
+            output.contains("INSTALL_FAILED_INVALID_APK") || output.contains("INSTALL_PARSE_FAILED") -> "安装包损坏，请重新下载"
+            output.contains("INSTALL_FAILED_USER_RESTRICTED") -> "系统限制了安装，请在开发者选项里允许通过 USB 安装"
+            output.contains("INSTALL_FAILED_ABORTED") -> "安装被取消"
+            raw.isNotBlank() -> "安装失败：${raw.take(80)}"
+            else -> "安装失败（代码 $code）"
+        }
+    }
+}

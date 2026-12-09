@@ -1,0 +1,42 @@
+package com.wearbuddy.nxym.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** 静默安装的输出解析与失败原因翻译，都是纯逻辑，不依赖设备。 */
+class ApkInstallerTest {
+    @Test fun exitCodeIsReadFromShellEcho() {
+        assertEquals(0, ApkInstaller.parseExitCode("Success\nEXIT:0"))
+        assertEquals(1, ApkInstaller.parseExitCode("Failure [INSTALL_FAILED_INVALID_APK]\nEXIT:1"))
+        // 进程被系统结束（更新自身时的正常情况）没有回显。
+        assertEquals(null, ApkInstaller.parseExitCode("Performing Streamed Install"))
+        assertEquals(null, ApkInstaller.parseExitCode(""))
+    }
+
+    @Test fun failuresAreTranslatedForWatchScreen() {
+        val cases = mapOf(
+            "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package ... signatures do not match]" to "签名或版本不兼容",
+            "Failure [INSTALL_FAILED_VERSION_DOWNGRADE]" to "版本低于",
+            "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]" to "存储空间不足",
+            "Failure [INSTALL_PARSE_FAILED_NOT_APK]" to "安装包损坏",
+            "Failure [INSTALL_FAILED_USER_RESTRICTED]" to "系统限制了安装",
+            "Failure [INSTALL_FAILED_ABORTED]" to "安装被取消"
+        )
+        for ((output, expected) in cases) {
+            val text = ApkInstaller.explain(output, 1)
+            assertTrue("$output -> $text", text.contains(expected))
+            assertTrue("信息应简短", text.length <= 120)
+        }
+        assertTrue(ApkInstaller.explain("some unknown error", 2).contains("some unknown error"))
+        assertTrue(ApkInstaller.explain("", 3).contains("代码 3"))
+    }
+
+    @Test fun installModeFallsBackToAuto() {
+        assertEquals(InstallMode.AUTO, InstallMode.of(null))
+        assertEquals(InstallMode.AUTO, InstallMode.of(""))
+        assertEquals(InstallMode.AUTO, InstallMode.of("unknown"))
+        assertEquals(InstallMode.SILENT, InstallMode.of("silent"))
+        assertEquals(InstallMode.SYSTEM, InstallMode.of("system"))
+    }
+}

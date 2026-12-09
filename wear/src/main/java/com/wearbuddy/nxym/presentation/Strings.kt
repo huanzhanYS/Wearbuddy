@@ -103,6 +103,17 @@ interface LocalizedStrings {
     val fontSize: String
     val ttsSetting: String
     val hapticsSetting: String
+    // 应用内安装
+    val installMethod: String
+    val installAuto: String
+    val installSilent: String
+    val installSystem: String
+    val shizukuLabel: String
+    val shizukuAbsent: String
+    val shizukuStopped: String
+    val shizukuDenied: String
+    val shizukuReady: String
+    val shizukuGrant: String
     val storageSetting: String
     // 会话管理 / Agent / 签到
     val sessionsTitle: String
@@ -268,6 +279,16 @@ private object ZhStrings : LocalizedStrings {
     override val fontSize = "字体大小"
     override val ttsSetting = "朗读设置"
     override val hapticsSetting = "触感反馈"
+    override val installMethod = "安装方式"
+    override val installAuto = "自动（优先 Shizuku）"
+    override val installSilent = "Shizuku 静默安装"
+    override val installSystem = "系统安装器（需确认）"
+    override val shizukuLabel = "Shizuku 状态"
+    override val shizukuAbsent = "未安装"
+    override val shizukuStopped = "未运行"
+    override val shizukuDenied = "未授权"
+    override val shizukuReady = "已授权"
+    override val shizukuGrant = "去授权"
     override val storageSetting = "存储空间"
     override val sessionsTitle = "会话管理"
     override val sessionsEmpty = "还没有云端会话"
@@ -431,6 +452,16 @@ private object EnStrings : LocalizedStrings {
     override val fontSize = "Font size"
     override val ttsSetting = "Speak results"
     override val hapticsSetting = "Haptics"
+    override val installMethod = "Install method"
+    override val installAuto = "Auto (Shizuku first)"
+    override val installSilent = "Shizuku silent"
+    override val installSystem = "System installer"
+    override val shizukuLabel = "Shizuku"
+    override val shizukuAbsent = "Not installed"
+    override val shizukuStopped = "Not running"
+    override val shizukuDenied = "Not allowed"
+    override val shizukuReady = "Allowed"
+    override val shizukuGrant = "Allow"
     override val storageSetting = "Storage"
     override val sessionsTitle = "Sessions"
     override val sessionsEmpty = "No cloud sessions yet"

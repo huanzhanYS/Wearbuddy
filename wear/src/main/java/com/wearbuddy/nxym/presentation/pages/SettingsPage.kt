@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.wear.compose.material3.RadioButton
 import androidx.wear.compose.material3.SwitchButton
 import com.wearbuddy.nxym.data.SessionValidity
+import com.wearbuddy.nxym.data.InstallMode
 import com.wearbuddy.nxym.presentation.theme.colorSchemeOf
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.EventAvailable
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Vibration
@@ -110,6 +112,8 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
     val notifications = remember(context) { TaskNotifications(context) }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var dialog by remember { mutableStateOf<String?>(null) }
+    // Shizuku 可能刚启动/刚被系统停掉，每次进设置页重新探测。
+    LaunchedEffect(Unit) { actions.refreshShizukuState() }
 
     ScreenScaffold(scrollState = listState, modifier = modifier, contentPadding = PaddingValues(0.dp)) { padding ->
         TransformingLazyColumn(
@@ -278,6 +282,11 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
                     transformation = SurfaceTransformation(transformation)
                 ) }
+            item { SettingRow(s.installMethod, { dialog = "install" }, icon = Icons.Rounded.InstallMobile,
+                    value = installModeName(state.installMode),
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
+                ) }
             // 留出间隔，文字在圆弧按钮内上下居中；未登录也可查看关于。
             item {
                 FilledTonalButton(
@@ -370,10 +379,97 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
             },
             title = { Text(s.notSupported) }
         )
+
+        "install" -> InstallModeDialog(
+            current = state.installMode,
+            shizukuState = state.shizukuState,
+            onPick = {
+                actions.setInstallMode(it)
+                dialog = null
+            },
+            onGrant = actions::requestShizukuPermission,
+            onDismiss = { dialog = null }
+        )
     }
 }
 
 private val ButtonDefaultsIconSize = 20.dp
+
+@Composable
+private fun installModeName(mode: String): String {
+    val s = LocalStrings.current
+    return when (mode) {
+        InstallMode.SILENT.key -> s.installSilent
+        InstallMode.SYSTEM.key -> s.installSystem
+        else -> s.installAuto
+    }
+}
+
+@Composable
+private fun shizukuStateName(state: String): String {
+    val s = LocalStrings.current
+    return when (state) {
+        "ready" -> s.shizukuReady
+        "denied" -> s.shizukuDenied
+        "stopped" -> s.shizukuStopped
+        else -> s.shizukuAbsent
+    }
+}
+
+/**
+ * 安装方式选择。Shizuku 已授权时与「自动」等价，未授权则在这里直接拉起授权，
+ * 省得用户再去找 Shizuku 应用。
+ */
+@Composable
+private fun InstallModeDialog(
+    current: String,
+    shizukuState: String,
+    onPick: (String) -> Unit,
+    onGrant: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val s = LocalStrings.current
+    AlertDialog(
+        visible = true,
+        onDismissRequest = onDismiss,
+        title = { Text(s.installMethod, textAlign = TextAlign.Center) },
+        content = {
+            items(
+                listOf(
+                    s.installAuto to InstallMode.AUTO.key,
+                    s.installSilent to InstallMode.SILENT.key,
+                    s.installSystem to InstallMode.SYSTEM.key
+                ),
+                key = { it.second }
+            ) { (label, value) ->
+                RadioButton(
+                    selected = value == current,
+                    onSelect = { onPick(value) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(label, maxLines = 2) }
+                )
+            }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${s.shizukuLabel}：${shizukuStateName(shizukuState)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (shizukuState == "denied") {
+                        FilledTonalButton(onClick = onGrant, modifier = Modifier.height(40.dp)) {
+                            Text(s.shizukuGrant, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    )
+}
 
 @Composable
 private fun themeName(color: String): String {

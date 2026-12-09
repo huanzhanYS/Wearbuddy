@@ -88,6 +88,73 @@ internal object ShizukuAccess {
         }.getOrDefault(false).also { ok -> if (!ok) destination.delete() }
     }
 
+    /** Shizuku 当前可用状态，设置页与安装流程共用。 */
+    enum class State { ABSENT, STOPPED, DENIED, READY }
+
+    fun state(context: Context): State = when {
+        !isInstalled(context) -> State.ABSENT
+        !isRunning() -> State.STOPPED
+        !hasPermission() -> State.DENIED
+        else -> State.READY
+    }
+
+    data class ExecResult(val code: Int, val output: String)
+
+    /**
+     * 用 shell 执行一条命令并取回合并后的输出（命令里自行 `2>&1`）。
+     * 超时会销毁远端进程，返回码 -1。
+     */
+    fun exec(command: String, timeoutMs: Long = 30_000): ExecResult? {
+        if (!hasPermission()) return null
+        return runCatching {
+            val process = newProcess(command) ?: return null
+            val output = StringBuilder()
+            val reader = Thread {
+                runCatching {
+                    ParcelFileDescriptor.AutoCloseInputStream(process.inputStream).use { input ->
+                        output.append(input.readBytes().toString(Charsets.UTF_8))
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+            val exit = java.util.concurrent.atomic.AtomicInteger(Int.MIN_VALUE)
+            val waiter = Thread {
+                runCatching { exit.set(process.waitFor()) }
+            }.apply { isDaemon = true; start() }
+            waiter.join(timeoutMs)
+            if (waiter.isAlive) {
+                runCatching { process.destroy() }
+                return ExecResult(-1, output.toString() + "\n[执行超时]")
+            }
+            reader.join(1_000)
+            ExecResult(exit.get(), output.toString())
+        }.getOrNull()
+    }
+
+    /**
+     * 把应用私有目录里的文件交给 shell：`cat > 目标路径`。
+     * 应用自己的 files 目录 shell 读不到，先落到 /data/local/tmp 再交给 pm install。
+     */
+    fun copyToRemote(source: File, remote: String): Boolean {
+        if (!hasPermission()) return false
+        return runCatching {
+            val process = newProcess("cat > ${quote(remote)}") ?: return false
+            ParcelFileDescriptor.AutoCloseOutputStream(process.outputStream).use { out ->
+                source.inputStream().use { it.copyTo(out) }
+            }
+            if (process.waitFor() != 0) return false
+            // 文件大小核对，防止管道截断；个别 ROM 的 stat 不支持 -c 时以 cat 的返回码为准。
+            val size = exec("stat -c %s ${quote(remote)}")
+            size == null || size.code != 0 || size.output.trim().toLongOrNull() == source.length()
+        }.getOrDefault(false)
+    }
+
+    /** 后台执行一条命令（不等待结果），用于安装后把应用拉回前台。 */
+    fun spawnDetached(command: String, delayMs: Long = 0L) {
+        if (!hasPermission()) return
+        val script = if (delayMs > 0L) "sleep ${delayMs / 1000}; $command" else command
+        runCatching { newProcess("nohup sh -c '${script}' >/dev/null 2>&1 &") }
+    }
+
     private data class ShellResult(val code: Int, val output: String)
 
     private fun shell(command: String): ShellResult? {

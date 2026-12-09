@@ -76,6 +76,10 @@
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         <activity android:name=".presentation.HtmlPreviewActivity" android:exported="false" />
         <activity android:name=".presentation.FilePickerActivity" android:exported="false" />
+        <!-- PackageInstaller 会话安装的回执（含"需要用户确认"时拉起系统安装界面） -->
+        <receiver
+            android:name=".data.InstallResultReceiver"
+            android:exported="false" />
 
         <activity
             android:name=".presentation.MainActivity"
