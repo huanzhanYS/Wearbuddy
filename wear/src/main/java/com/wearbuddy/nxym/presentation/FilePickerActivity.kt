@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -35,8 +36,10 @@ import androidx.wear.compose.material3.lazy.TransformationVariableSpec
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.wearbuddy.nxym.data.CloudSettings
+import com.wearbuddy.nxym.data.ShizukuAccess
 import com.wearbuddy.nxym.presentation.theme.WearbuddyTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -73,7 +76,13 @@ private fun hasStorageAccess(context: Context): Boolean = if (Build.VERSION.SDK_
     context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 }
 
-private data class PickerEntry(val file: File, val label: String, val directory: Boolean)
+private data class PickerEntry(
+    val file: File,
+    val label: String,
+    val directory: Boolean,
+    /** 非空表示由 Shizuku shell 列出，需要用 shell 读取。 */
+    val shellPath: String? = null
+)
 private data class FolderListing(val entries: List<PickerEntry>, val unreadable: Boolean)
 
 private val pickerRowTransformation = ResponsiveTransformationSpec.smallScreen(
@@ -84,8 +93,20 @@ private val pickerRowTransformation = ResponsiveTransformationSpec.smallScreen(
     scale = TransformationVariableSpec(0.56f)
 )
 
+private fun isImage(name: String): Boolean = MimeTypeMap.getSingleton()
+    .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())?.startsWith("image/") == true
+
 @Suppress("DEPRECATION")
-private fun listFolder(context: Context, folder: File?, imagesOnly: Boolean, zh: Boolean): FolderListing {
+private fun listFolder(context: Context, folder: File?, imagesOnly: Boolean, zh: Boolean, shell: Boolean): FolderListing {
+    if (shell) {
+        val base = folder?.absolutePath ?: "/sdcard"
+        val entries = ShizukuAccess.list(base)?.mapNotNull { entry ->
+            if (!imagesOnly || entry.directory || isImage(entry.name)) {
+                PickerEntry(File(base, entry.name), entry.name, entry.directory, base.trimEnd('/') + "/" + entry.name)
+            } else null
+        } ?: return FolderListing(emptyList(), unreadable = true)
+        return FolderListing(entries, unreadable = false)
+    }
     val shared = Environment.getExternalStorageDirectory()
     val entries = mutableListOf<PickerEntry>()
     if (folder == null) {
@@ -102,8 +123,7 @@ private fun listFolder(context: Context, folder: File?, imagesOnly: Boolean, zh:
     } else emptyList()
     entries += files.mapNotNull { file ->
         val directory = file.isDirectory
-        if (directory || !imagesOnly || MimeTypeMap.getSingleton()
-                .getMimeTypeFromExtension(file.extension.lowercase())?.startsWith("image/") == true) {
+        if (directory || !imagesOnly || isImage(file.name)) {
             PickerEntry(file, file.name, directory)
         } else null
     }.sortedWith(compareBy<PickerEntry> { !it.directory }.thenBy { it.label.lowercase() }.thenBy { it.label })
@@ -119,21 +139,47 @@ private fun listFolder(context: Context, folder: File?, imagesOnly: Boolean, zh:
 @Composable
 private fun LocalFilePicker(imagesOnly: Boolean, zh: Boolean, revision: Int, onCancel: () -> Unit, onSelect: (Uri) -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var path by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val folder = path.lastOrNull()?.let(::File)
     var reload by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var settingsUnavailable by remember(revision, reload) { mutableStateOf(false) }
     val granted = remember(revision, reload) { hasStorageAccess(context) }
-    val state = key(folder) { rememberTransformingLazyColumnState() }
+    var shellMode by rememberSaveable { mutableStateOf(false) }
+    val shizukuInstalled = remember(revision) { ShizukuAccess.isInstalled(context) }
+    val shizukuRunning = remember(revision, reload, shizukuInstalled) { shizukuInstalled && ShizukuAccess.isRunning() }
+    var shizukuGranted by remember(revision, reload, shizukuRunning) {
+        mutableStateOf(shizukuRunning && ShizukuAccess.hasPermission())
+    }
+    var shizukuAsked by remember { mutableStateOf(false) }
+    val state = key(folder, shellMode) { rememberTransformingLazyColumnState() }
     val transformation = rememberTransformationSpec(pickerRowTransformation)
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { reload++ }
     val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { reload++ }
-    val listing by key(folder, revision, reload) {
+    val listing by key(folder, revision, reload, shellMode) {
         produceState<FolderListing?>(null) {
-            value = withContext(Dispatchers.IO) { listFolder(context, folder, imagesOnly, zh) }
+            value = withContext(Dispatchers.IO) { listFolder(context, folder, imagesOnly, zh, shellMode) }
         }
     }
+
+    fun useShizuku(grantedNow: Boolean) {
+        shizukuGranted = grantedNow
+        if (grantedNow) {
+            error = null
+            shellMode = true
+            path = arrayListOf("/sdcard")
+        }
+    }
+
+    // 打开文件选择器（上传入口）时先尝试申请 Shizuku 权限，每次界面只请求一次。
+    LaunchedEffect(shizukuRunning, shizukuGranted) {
+        if (shizukuRunning && !shizukuGranted && !shizukuAsked) {
+            shizukuAsked = true
+            ShizukuAccess.requestPermission(::useShizuku)
+        }
+    }
+
     fun goBack() {
         if (path.isEmpty()) onCancel() else path = ArrayList(path.dropLast(1))
         error = null
@@ -176,7 +222,7 @@ private fun LocalFilePicker(imagesOnly: Boolean, zh: Boolean, revision: Int, onC
                     ) { Text(if (zh) "上一级" else "Up") }
                 }
             }
-            if (!granted) {
+            if (!granted && !shellMode) {
                 item {
                     FilledTonalButton(
                         onClick = ::requestAccess,
@@ -187,6 +233,40 @@ private fun LocalFilePicker(imagesOnly: Boolean, zh: Boolean, revision: Int, onC
                 if (settingsUnavailable) item { Text(if (zh) "手表未提供授权页面，仍可浏览可访问的文件夹。" else
                     "This watch has no storage permission screen. Accessible folders can still be opened.") }
             }
+            if (shizukuInstalled) {
+                item(key = "shizuku") {
+                    if (!shizukuRunning) {
+                        Text(
+                            if (zh) "已安装 Shizuku，启动服务后可读取全部目录。" else
+                                "Shizuku is installed. Start its service to browse every folder.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        FilledTonalButton(
+                            onClick = {
+                                if (!shizukuGranted) ShizukuAccess.requestPermission(::useShizuku)
+                                else {
+                                    shellMode = !shellMode
+                                    path = if (shellMode) arrayListOf("/sdcard") else arrayListOf()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                            transformation = SurfaceTransformation(transformation),
+                            icon = { Icon(Icons.Rounded.Terminal, contentDescription = null) }
+                        ) {
+                            Text(
+                                when {
+                                    !shizukuGranted -> if (zh) "通过 Shizuku 授权全部文件" else "Grant Shizuku access"
+                                    shellMode -> if (zh) "退出 Shizuku 浏览" else "Leave Shizuku browsing"
+                                    else -> if (zh) "用 Shizuku 浏览全部文件" else "Browse all files with Shizuku"
+                                },
+                                maxLines = 2
+                            )
+                        }
+                    }
+                }
+            }
             error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
             val current = listing
             when {
@@ -196,11 +276,22 @@ private fun LocalFilePicker(imagesOnly: Boolean, zh: Boolean, revision: Int, onC
                     color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 current.entries.isEmpty() -> item { Text(if (zh) "此文件夹没有可选文件" else "No selectable files") }
             }
-            items(current?.entries.orEmpty(), key = { it.file.absolutePath }) { entry ->
+            items(current?.entries.orEmpty(), key = { (it.shellPath ?: it.file.absolutePath) }) { entry ->
                 Button(onClick = {
                     error = null
                     if (entry.directory) path = ArrayList(path + entry.file.absolutePath)
-                    else {
+                    else if (entry.shellPath != null) {
+                        val name = entry.label.replace(Regex("[^\\p{L}\\p{N}._-]"), "_").take(80).ifBlank { "file" }
+                        scope.launch {
+                            val target = File(context.cacheDir, "shizuku-uploads/$name")
+                            val ok = withContext(Dispatchers.IO) { ShizukuAccess.copyTo(entry.shellPath, target) }
+                            val uri = if (ok) runCatching {
+                                FileProvider.getUriForFile(context, "${context.packageName}.files", target)
+                            }.getOrNull() else null
+                            if (uri != null) onSelect(uri)
+                            else error = if (zh) "Shizuku 读取失败，请重新授权" else "Shizuku could not read this file"
+                        }
+                    } else {
                         val uri = if (entry.file.isFile && entry.file.canRead()) {
                             runCatching { FileProvider.getUriForFile(context, "${context.packageName}.files", entry.file) }.getOrNull()
                         } else null

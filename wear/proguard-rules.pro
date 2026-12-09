@@ -11,3 +11,9 @@
 
 # org.json 在部分设备上由 boot classpath 提供
 -dontwarn org.json.**
+
+# Shizuku：provider 与 AIDL 通过反射/binder 使用，混淆后需要保留类名
+-keep class rikka.shizuku.** { *; }
+-keep class moe.shizuku.** { *; }
+-dontwarn rikka.shizuku.**
+-dontwarn moe.shizuku.**

@@ -87,7 +87,12 @@ internal fun UpdatePrompt(state: com.wearbuddy.nxym.vm.UpdateState, onConfirm: (
                     if (state.downloading) Text("正在下载 ${(state.downloadFraction * 100).toInt()}%")
                 }
             }
-            if (state.file != null) item { Text("下载完成") }
+            if (state.file != null) item {
+                Text(
+                    state.savedPath?.let { "安装包已保存到 $it" }
+                        ?: "下载完成（未能写入 Download 文件夹）"
+                )
+            }
             state.error?.let { error -> item { Text(error, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
         })
 }

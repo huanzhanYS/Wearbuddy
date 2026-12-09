@@ -109,7 +109,8 @@ internal fun ArtifactRow(
     taskId: String,
     file: Artifact,
     preview: ArtifactPreview?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    transformation: androidx.wear.compose.material3.SurfaceTransformation? = null
 ) {
     val s = LocalStrings.current
     val haptic = rememberClickHaptic()
@@ -153,6 +154,7 @@ internal fun ArtifactRow(
         onLongClick = { copy(file.name) },
         onLongClickLabel = s.copyTextLabel,
         modifier = modifier.heightIn(min = 48.dp),
+        transformation = transformation,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),

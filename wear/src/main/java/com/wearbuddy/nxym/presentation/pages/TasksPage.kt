@@ -11,6 +11,8 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.*
 import com.wearbuddy.nxym.data.Task
 import com.wearbuddy.nxym.data.TaskStatus
@@ -31,6 +33,7 @@ fun TasksPage(actions: AppViewModel, modifier: Modifier = Modifier) {
 internal fun ConversationList(state: UiState, onNew: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val s = LocalStrings.current
     val list = rememberTransformingLazyColumnState()
+    val transformation = rememberTransformationSpec()
     val haptic = rememberClickHaptic()
     ScreenScaffold(scrollState = list, modifier = modifier, contentPadding = PaddingValues(0.dp)) { padding ->
         TransformingLazyColumn(state = list, modifier = Modifier.fillMaxSize(),
@@ -51,14 +54,20 @@ internal fun ConversationList(state: UiState, onNew: () -> Unit, onOpen: (String
                     label = { Text(s.newChat) }, secondaryLabel = { Text(s.startChat) })
             }
             if (!state.hasDraftChat && state.tasks.isEmpty()) item(key = "empty") {
-                TitleCard(onClick = { haptic(); onNew() }, modifier = Modifier.fillMaxWidth(),
+                TitleCard(onClick = { haptic(); onNew() },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation),
                     contentPadding = PaddingValues(horizontal = 17.dp, vertical = 12.dp),
                     title = { Text(s.emptyTasks) }) {
                     Text(s.emptyChatHint, style = MaterialTheme.typography.bodySmall)
                 }
             }
             items(state.tasks, key = { "chat:${it.id}" }) { task ->
-                TaskCard(task, modifier = Modifier.fillMaxWidth()) { haptic(); onOpen(task.id) }
+                TaskCard(
+                    task,
+                    transformation = SurfaceTransformation(transformation),
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation)
+                ) { haptic(); onOpen(task.id) }
             }
             if (state.loggedIn && !state.connected) state.cloudError?.let { error ->
                 item { Text(error, style = MaterialTheme.typography.bodySmall) }

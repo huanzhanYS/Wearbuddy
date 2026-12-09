@@ -27,8 +27,8 @@ android {
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 19
-        versionName = "1.0.0.1"
+        versionCode = 20
+        versionName = "1.0.0.2"
     }
 
     // Release 专用签名：手表侧载与覆盖升级需要固定签名
@@ -97,6 +97,9 @@ dependencies {
     implementation(libs.material.icons.extended)
     // viewModel() 组合函数
     implementation(libs.androidx.lifecycle.viewmodel.compose)
+    // Shizuku：上传文件时可用 shell 权限读取受限目录（未安装时自动降级）
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.junit)
