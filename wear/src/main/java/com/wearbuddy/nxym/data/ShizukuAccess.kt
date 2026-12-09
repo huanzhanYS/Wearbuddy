@@ -118,12 +118,13 @@ internal object ShizukuAccess {
             }.apply { isDaemon = true; start() }
             val exit = java.util.concurrent.atomic.AtomicInteger(Int.MIN_VALUE)
             val waiter = Thread {
-                runCatching { exit.set(process.waitFor()) }
+                runCatching { exit.set(process.waitFor()) }.onFailure { exit.set(-2) }
             }.apply { isDaemon = true; start() }
             waiter.join(timeoutMs)
             if (waiter.isAlive) {
                 runCatching { process.destroy() }
-                return ExecResult(-1, output.toString() + "\n[执行超时]")
+                // 用 124 标记超时，和命令自身的返回码区分开。
+                return ExecResult(124, output.toString() + "\nEXIT:124")
             }
             reader.join(1_000)
             ExecResult(exit.get(), output.toString())

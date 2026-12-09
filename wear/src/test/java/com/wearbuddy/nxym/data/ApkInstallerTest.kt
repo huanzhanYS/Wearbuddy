@@ -12,6 +12,8 @@ class ApkInstallerTest {
         // 进程被系统结束（更新自身时的正常情况）没有回显。
         assertEquals(null, ApkInstaller.parseExitCode("Performing Streamed Install"))
         assertEquals(null, ApkInstaller.parseExitCode(""))
+        // 超时用 124 标记，避免和"被系统结束"混为一谈。
+        assertEquals(124, ApkInstaller.parseExitCode("Performing Streamed Install\nEXIT:124"))
     }
 
     @Test fun failuresAreTranslatedForWatchScreen() {
@@ -30,6 +32,7 @@ class ApkInstallerTest {
         }
         assertTrue(ApkInstaller.explain("some unknown error", 2).contains("some unknown error"))
         assertTrue(ApkInstaller.explain("", 3).contains("代码 3"))
+        assertTrue(ApkInstaller.explain("Performing Streamed Install", 124).contains("超时"))
     }
 
     @Test fun installModeFallsBackToAuto() {

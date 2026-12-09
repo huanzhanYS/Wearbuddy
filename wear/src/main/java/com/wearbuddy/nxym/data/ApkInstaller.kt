@@ -154,6 +154,7 @@ internal object ApkInstaller {
 
     /** 把 pm 的英文失败原因翻译成手表上能看懂的提示。 */
     fun explain(output: String, code: Int): String {
+        if (code == 124) return "安装超时，可能在后台继续，稍后重新打开应用确认"
         val raw = output.trim().lines().firstOrNull { it.contains("Failure") || it.contains("Error") }
             ?: output.trim().lines().lastOrNull().orEmpty()
         return when {
