@@ -3,7 +3,8 @@
 独立运行在 Wear OS 上的 WorkBuddy 客户端，使用官方 Wear Compose Material 3 / Material 3 Expressive 组件。
 
 本仓库派生自 [Oride-it/Wearbuddy](https://github.com/Oride-it/Wearbuddy)（MIT），包名为
-`com.wearbuddy.nxym`，可与原版同时安装、互不影响。
+`com.wearbuddy.nxym`，可与原版同时安装、互不影响。本项目地址：
+[huanzhanYS/Wearbuddy](https://github.com/huanzhanYS/Wearbuddy)。
 
 ## 功能
 
@@ -59,7 +60,20 @@
 - `ANDROID_STORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。
 
 工作流会测试并构建正式 APK、生成 SHA-256 校验文件，再发布 Release。签名必须始终与最初版本一致。
-更新源在 `wear/build.gradle.kts` 的 `UPDATE_REPOSITORY` 中配置；Fork 后请修改为自己的仓库。
+更新源在 `wear/build.gradle.kts` 的 `UPDATE_REPOSITORY` 中配置，当前为 `huanzhanYS/Wearbuddy`；
+Fork 后请修改为自己的仓库。
+
+发布流程与应用内检查更新完全对应：
+
+1. 改 `wear/build.gradle.kts` 的 `versionCode` / `versionName`；
+2. 新增 `docs/releases/版本号.md` 说明；
+3. 推送 `v版本号` 标签，工作流用 Secrets 中的密钥签名、跑单测、生成
+   `Wearbuddy-v版本号-release.apk` 与 `SHA256SUMS` 并发布；
+4. 应用读取 `releases/latest` 的 `tag_name`、资产名、`digest`（SHA-256）与大小，
+   下载后再校验包名、`versionCode` 和签名证书是否与本机一致，一致才交给系统安装。
+
+手动发布等价于：`python scripts/prepare_release.py --tag v版本号` 之后
+`gh release create v版本号 dist/Wearbuddy-v版本号-release.apk dist/SHA256SUMS --notes-file docs/releases/版本号.md --latest`。
 
 ## 说明
 

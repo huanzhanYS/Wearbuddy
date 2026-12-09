@@ -22,13 +22,13 @@ android {
     defaultConfig {
         applicationId = "com.wearbuddy.nxym"
         // 派生产品的更新源：Fork 后请改成自己的 GitHub 仓库（owner/repo）。
-        buildConfigField("String", "UPDATE_REPOSITORY", "\"nxym/Wearbuddy\"")
+        buildConfigField("String", "UPDATE_REPOSITORY", "\"huanzhanYS/Wearbuddy\"")
         // Android 8.0 = API 26
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 17
-        versionName = "1.0.16"
+        versionCode = 18
+        versionName = "1.1.0"
     }
 
     // Release 专用签名：手表侧载与覆盖升级需要固定签名

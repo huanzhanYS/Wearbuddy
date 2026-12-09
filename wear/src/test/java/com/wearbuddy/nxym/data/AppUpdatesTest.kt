@@ -13,7 +13,7 @@ import java.security.MessageDigest
 class AppUpdatesTest {
     private fun release(tag: String = "v1.0.10") = JSONObject().put("tag_name", tag).put("body", "修复连接和更新")
         .put("assets", JSONArray().put(JSONObject().put("name", "Wearbuddy-$tag-release.apk")
-            .put("browser_download_url", "https://github.com/nxym/Wearbuddy/releases/download/$tag/Wearbuddy-$tag-release.apk")
+            .put("browser_download_url", "https://github.com/huanzhanYS/Wearbuddy/releases/download/$tag/Wearbuddy-$tag-release.apk")
             .put("size", 3).put("digest", "sha256:" + "a".repeat(64))))
     @Test fun versionsAreComparedNumericallyAndIgnorePreviewAndDowngrades() {
         assertTrue(AppUpdates.isNewer("v1.0.10", "1.0.9"))
