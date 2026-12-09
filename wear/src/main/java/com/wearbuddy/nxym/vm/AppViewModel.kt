@@ -364,11 +364,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 打开会话时先铺上本地已读记录，避免重进会话时对着空白等整段历史回放。 */
     private fun primeHistoryFromCache(id: String) {
+        val profile = settings.profileId
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) {
-                runCatching { chatCache.load(settings.profileId, id) }.getOrNull()
+                runCatching { chatCache.load(profile, id) }.getOrNull()
             }.orEmpty()
-            if (cached.isEmpty()) return@launch
+            // 期间切换了账号或已经拿到实时消息，就不再覆盖界面。
+            if (cached.isEmpty() || settings.profileId != profile) return@launch
             _ui.update {
                 if (it.activeTaskId != id || it.history.isNotEmpty()) it
                 else it.copy(history = cached, historyLoading = false)
