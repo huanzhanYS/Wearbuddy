@@ -55,4 +55,20 @@ class AppUpdatesTest {
             assertFalse(File(dir, "app.apk.part").exists())
         } finally { server.stop(0); dir.listFiles()?.forEach { it.delete() }; dir.delete() }
     }
+
+    @Test fun fourPartVersionsAreSupported() {
+        // 本项目使用 主.次.修订.构建 四段版本号，旧的三段版本仍要能正确比较。
+        assertTrue(AppUpdates.isNewer("v1.0.0.1", "1.0.0"))
+        assertTrue(AppUpdates.isNewer("v1.0.0.2", "1.0.0.1"))
+        assertTrue(AppUpdates.isNewer("v1.0.1", "1.0.0.99"))
+        assertFalse(AppUpdates.isNewer("v1.0.0.1", "1.0.0.1"))
+        assertFalse(AppUpdates.isNewer("v1.0.0.1", "1.0.0.2"))
+        // 缺失的段按 0 处理：1.0.0 == 1.0.0.0
+        assertFalse(AppUpdates.isNewer("v1.0.0", "1.0.0.0"))
+        assertFalse(AppUpdates.isNewer("v1.0.0.0", "1.0.0"))
+        assertTrue(AppUpdates.isNewer("v1.0.1.0", "1.0.0.9"))
+        // 解析发布信息时同样认四段
+        assertEquals("1.0.0.7", AppUpdates.parseRelease(release("v1.0.0.7").toString(), "1.0.0.6")!!.version)
+        assertNull(AppUpdates.parseRelease(release("v1.0.0.6").toString(), "1.0.0.6"))
+    }
 }

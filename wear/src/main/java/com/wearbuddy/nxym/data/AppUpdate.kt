@@ -10,13 +10,23 @@ import java.security.MessageDigest
 internal data class AppRelease(val version: String, val notes: String, val url: String, val size: Long, val sha256: String)
 
 internal object AppUpdates {
-    private val versionPattern = Regex("v?(\\d+)\\.(\\d+)\\.(\\d+)")
+    /** 版本号支持三段（1.0.16）与四段（1.0.0.1）两种写法，缺失的段按 0 处理。 */
+    private val versionPattern = Regex("v?(\\d+(?:\\.\\d+){1,3})")
+
     fun isNewer(remote: String, current: String): Boolean {
-        fun parse(v: String) = versionPattern.matchEntire(v)?.groupValues?.drop(1)?.map { it.toLongOrNull() ?: return null }
-        val a = parse(remote) ?: return false
-        val b = parse(current) ?: return false
-        return a.zip(b).firstOrNull { it.first != it.second }?.let { it.first > it.second } ?: false
+        val a = parseVersion(remote) ?: return false
+        val b = parseVersion(current) ?: return false
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val left = a.getOrElse(i) { 0L }
+            val right = b.getOrElse(i) { 0L }
+            if (left != right) return left > right
+        }
+        return false
     }
+
+    private fun parseVersion(value: String): List<Long>? =
+        versionPattern.matchEntire(value)?.groupValues?.get(1)
+            ?.split('.')?.map { it.toLongOrNull() ?: return null }
     fun parseRelease(raw: String, current: String): AppRelease? {
         val root = JSONObject(raw)
         if (root.optBoolean("draft") || root.optBoolean("prerelease")) return null

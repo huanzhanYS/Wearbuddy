@@ -9,8 +9,8 @@ import shutil
 parser = argparse.ArgumentParser()
 parser.add_argument('--tag', required=True)
 args = parser.parse_args()
-if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', args.tag):
-    raise SystemExit('Tag must be vMAJOR.MINOR.PATCH')
+if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?', args.tag):
+    raise SystemExit('Tag must be vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH.BUILD')
 root = pathlib.Path(__file__).resolve().parent.parent
 metadata = json.loads((root / 'wear/build/outputs/apk/release/output-metadata.json').read_text())
 assert metadata['variantName'] == 'release'
