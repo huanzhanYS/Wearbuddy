@@ -25,6 +25,7 @@ fun UpdateDialog(model: UpdateViewModel) {
     val context = LocalContext.current
     val prefs = remember(context) { InstallPreferences(context) }
     var permissionReturn by remember { mutableIntStateOf(0) }
+    var handledPermission by remember { mutableIntStateOf(0) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { permissionReturn++ }
@@ -43,14 +44,20 @@ fun UpdateDialog(model: UpdateViewModel) {
                     )
                 }
             }
-            permissionReturn > 0 && state.file != null && !state.installing &&
-                context.packageManager.canRequestPackageInstalls() -> model.install()
+            permissionReturn > handledPermission && state.file != null && !state.installing &&
+                context.packageManager.canRequestPackageInstalls() -> {
+                handledPermission = permissionReturn
+                model.install()
+            }
         }
     }
 
+    val channel = remember(state.installChannel, state.file, prefs.mode) {
+        installChannelLabel(state, prefs)
+    }
     UpdatePrompt(
         state = state,
-        channel = installChannelLabel(state, prefs),
+        channel = channel,
         onConfirm = {
             when {
                 state.checking || state.downloading || state.installing -> Unit
