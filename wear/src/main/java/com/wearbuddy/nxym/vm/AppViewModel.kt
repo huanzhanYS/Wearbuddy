@@ -944,7 +944,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         qrExpireJob = viewModelScope.launch {
             delay(QR_LOGIN_TIMEOUT_MS)
             loginBridge?.setStatus(LoginBridge.STATUS_CLOSED)
-            stopQrLogin()
+            releaseBridge()
+            // 保留 CLOSED 状态，让页面提示「已失效，点下面重新生成」，
+            // 而不是清空成默认值后误显示成「先连 WiFi」。
+            _ui.update { it.copy(qrLogin = QrLoginState(status = LoginBridge.STATUS_CLOSED)) }
         }
     }
 

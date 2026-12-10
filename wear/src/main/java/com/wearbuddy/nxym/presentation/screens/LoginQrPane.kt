@@ -64,6 +64,36 @@ fun TransformingLazyColumnScope.qrLoginItems(
         return
     }
 
+    if (state.status == LoginBridge.STATUS_CLOSED) {
+        item(key = "qr_expired") {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    if (english) "This code has expired." else "二维码已失效",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (english) "Tap New code for a fresh one." else "点下面「重新生成」换一张",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+        item(key = "qr_again") {
+            Button(
+                onClick = onAgain,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.filledTonalButtonColors()
+            ) {
+                Text(if (english) "New code" else "重新生成", maxLines = 1)
+            }
+        }
+        return
+    }
+
     if (state.url.isBlank()) {
         item(key = "qr_offline") {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
