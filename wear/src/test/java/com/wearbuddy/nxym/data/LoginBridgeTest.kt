@@ -96,6 +96,30 @@ class LoginBridgeTest {
     }
 
     @Test
+    fun `regenerating the code drops the old token`() {
+        val bridge = LoginBridge({}, { _, _ -> }, {})
+        val first = bridge.start("127.0.0.1")
+        assumeTrue("无法启动本地监听端口", first != null)
+        val old = first!!
+        // 登录页上点「重新生成」= 先停掉旧会话，再起一个新的
+        val second = bridge.start("127.0.0.1")
+        assumeTrue("无法第二次启动监听端口", second != null)
+        val fresh = second!!
+        try {
+            assertTrue("重新生成后令牌必须换新", fresh.token != old.token)
+            assertEquals(200, request(fresh.url, "GET").first)
+            // 旧二维码已经作废：要么端口换了连不上，要么被令牌校验挡回 403
+            val stale = runCatching { request("http://${fresh.host}:${fresh.port}/t/${old.token}", "GET") }
+            assertTrue(
+                "旧令牌不应再能打开页面",
+                stale.isFailure || stale.getOrNull()?.first != 200
+            )
+        } finally {
+            bridge.stop()
+        }
+    }
+
+    @Test
     fun `message escaping keeps json valid`() {
         val bridge = LoginBridge({}, { _, _ -> }, {})
         val session = bridge.start("127.0.0.1")

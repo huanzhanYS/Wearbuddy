@@ -224,8 +224,6 @@ private fun OverlayScreen(overlay: Overlay, active: Boolean, onSwipedAway: () ->
 
             Overlay.Login -> LoginScreen(viewModel, edgeModifier)
 
-            Overlay.QrLogin -> com.wearbuddy.nxym.presentation.screens.QrLoginScreen(viewModel, edgeModifier)
-
             Overlay.Accounts -> com.wearbuddy.nxym.presentation.screens.AccountsScreen(viewModel, edgeModifier)
 
             Overlay.About -> AboutScreen(onBack = viewModel::closeOverlay, modifier = edgeModifier)

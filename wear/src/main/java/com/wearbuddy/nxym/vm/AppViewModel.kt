@@ -91,7 +91,6 @@ sealed interface Overlay {
     data object AddProject : Overlay
     data object ModelPicker : Overlay
     data object Login : Overlay
-    data object QrLogin : Overlay
     data object Accounts : Overlay
     data object About : Overlay
     data object Storage : Overlay
@@ -110,6 +109,9 @@ internal data class CloudModule(
     val returnTo: Overlay,
     val entry: CloudEntry? = null
 ) : Overlay
+
+/** 登录页的两种登录方式：短信验证码 / 扫码（手机当键盘）。 */
+enum class LoginMethod { CODE, QR }
 
 /** 原生登录（手机号 + 短信验证码）表单状态。 */
 data class LoginForm(
@@ -145,7 +147,9 @@ data class UiState(
     val loginExpiresAt: Long = 0L,
     /** 非空表示要弹「登录即将过期」开屏提醒；等级越高剩的时间越少。 */
     val loginAlert: ExpiryLevel? = null,
-    /** 扫码登录弹窗。 */
+    /** 登录页当前选中的登录方式。 */
+    val loginMethod: LoginMethod = LoginMethod.CODE,
+    /** 扫码登录（登录页内的一种方式）。 */
     val qrLogin: QrLoginState = QrLoginState(),
     val nickname: String = "",
     val avatarUrl: String = "",
@@ -854,11 +858,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loginSettings = null
         loginFlow = null
         countdownJob?.cancel()
+        releaseBridge()
         _ui.update {
             it.copy(
                 overlay = Overlay.Login,
+                loginMethod = LoginMethod.CODE,
+                qrLogin = QrLoginState(),
                 login = LoginForm(phone = if (it.loggedIn) it.phone else "")
             )
+        }
+    }
+
+    /** 登录页顶部切换登录方式：切到扫码就起中转页，切回验证码就关掉端口。 */
+    fun setLoginMethod(method: LoginMethod) {
+        if (_ui.value.loginMethod == method) return
+        when (method) {
+            LoginMethod.CODE -> {
+                releaseBridge()
+                _ui.update { it.copy(loginMethod = method, qrLogin = QrLoginState()) }
+            }
+            LoginMethod.QR -> {
+                _ui.update { it.copy(loginMethod = method) }
+                openQrLogin()
+            }
         }
     }
 
@@ -872,7 +894,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         countdownJob?.cancel()
         loginFlow = null
         stopQrLogin()
-        _ui.update { it.copy(overlay = null, login = LoginForm()) }
+        _ui.update { it.copy(overlay = null, login = LoginForm(), loginMethod = LoginMethod.CODE) }
     }
 
     // ---------- 扫码登录 ----------
@@ -886,7 +908,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 真正的登录仍然由手表侧的 [NativeLogin] 完成，登录态也落在手表本地。
      */
     fun openQrLogin() {
-        stopQrLogin()
+        releaseBridge()
         val bridge = LoginBridge(
             onSendCode = { phone -> mainHandler.post { qrSendCode(phone) } },
             onVerify = { phone, code -> mainHandler.post { qrVerify(phone, code) } },
@@ -896,7 +918,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (session == null) {
             _ui.update {
                 it.copy(
-                    overlay = Overlay.QrLogin,
+                    loginMethod = LoginMethod.QR,
                     qrLogin = QrLoginState(
                         visible = true,
                         status = LoginBridge.STATUS_ERROR,
@@ -909,7 +931,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loginBridge = bridge
         _ui.update {
             it.copy(
-                overlay = Overlay.QrLogin,
+                loginMethod = LoginMethod.QR,
                 qrLogin = QrLoginState(
                     visible = true,
                     url = session.url,
@@ -926,16 +948,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 关掉扫码登录页，同时释放监听端口。 */
+    /** 停掉扫码登录的中转页，释放监听端口并清空二维码状态。 */
     fun stopQrLogin() {
         releaseBridge()
-        _ui.update {
-            when {
-                it.overlay == Overlay.QrLogin -> it.copy(overlay = Overlay.Login, qrLogin = QrLoginState())
-                it.qrLogin.visible -> it.copy(qrLogin = QrLoginState())
-                else -> it
-            }
-        }
+        _ui.update { if (it.qrLogin == QrLoginState()) it else it.copy(qrLogin = QrLoginState()) }
     }
 
     private fun releaseBridge() {
@@ -1120,6 +1136,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 overlay = null,
                 login = LoginForm(),
+                loginMethod = LoginMethod.CODE,
+                qrLogin = QrLoginState(),
                 loggedIn = true,
                 loginExpiresAt = settings.sessionExpiresAt,
                 toast = toastText ?: "登录成功，已直连 WorkBuddy 云端"
@@ -1383,11 +1401,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeOverlay() {
-        // 扫码页返回：先释放端口，退回登录页，别把用户甩回主界面。
-        if (_ui.value.overlay == Overlay.QrLogin) {
-            stopQrLogin()
-            return
-        }
+        // 离开登录页：顺手关掉扫码中转页，别让端口一直开着。
+        if (_ui.value.overlay == Overlay.Login) releaseBridge()
         if (_ui.value.overlay == Overlay.Login && (_ui.value.login.sending || _ui.value.login.submitting)) return
         loginSettings = null
         historyJob?.cancel()
@@ -1414,6 +1429,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             _ui.update {
                 it.copy(overlay = null, history = emptyList(), replyDraft = "", modelPickerReturnId = null,
+                    loginMethod = LoginMethod.CODE, qrLogin = QrLoginState(),
                     workspace = if (state.overlay is Overlay.Workspace) null else it.workspace)
             }
         }

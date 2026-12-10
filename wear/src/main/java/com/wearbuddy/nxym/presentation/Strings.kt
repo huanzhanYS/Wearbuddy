@@ -92,6 +92,11 @@ interface LocalizedStrings {
     val getCode: String
     val submitLogin: String
     val qrLogin: String
+    /** 登录页顶部两种方式的分段标签。 */
+    val loginByCode: String
+    val loginByQr: String
+    /** 扫码页重新生成二维码 / 重新启动中转页。 */
+    val qrAgain: String
     val logout: String
     val planTitle: String
     val planUnknown: String
@@ -276,6 +281,9 @@ private object ZhStrings : LocalizedStrings {
     override val getCode = "获取验证码"
     override val submitLogin = "登录"
     override val qrLogin = "扫码登录"
+    override val loginByCode = "验证码"
+    override val loginByQr = "扫码"
+    override val qrAgain = "重新生成"
     override val logout = "退出登录"
     override val planTitle = "版本"
     override val planUnknown = "体验版"
@@ -457,6 +465,9 @@ private object EnStrings : LocalizedStrings {
     override val getCode = "Get code"
     override val submitLogin = "Sign in"
     override val qrLogin = "Scan to sign in"
+    override val loginByCode = "Code"
+    override val loginByQr = "QR"
+    override val qrAgain = "Refresh"
     override val logout = "Sign out"
     override val planTitle = "Plan"
     override val planUnknown = "Trial"

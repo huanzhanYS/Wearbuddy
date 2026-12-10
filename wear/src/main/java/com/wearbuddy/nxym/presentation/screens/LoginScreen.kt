@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,9 +20,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Login
-import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +34,7 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
@@ -54,15 +56,20 @@ import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
+import com.wearbuddy.nxym.data.CloudSettings
 import com.wearbuddy.nxym.presentation.LocalStrings
 import com.wearbuddy.nxym.presentation.plus
 import com.wearbuddy.nxym.presentation.rememberClickHaptic
+import com.wearbuddy.nxym.presentation.stringsOf
 import com.wearbuddy.nxym.vm.AppViewModel
+import com.wearbuddy.nxym.vm.LoginMethod
 import androidx.compose.runtime.collectAsState
 
 /**
- * 登录（覆盖页）：手机号在上、验证码在下的两个输入框，点击调起系统输入法录入。
- * 手机号栏按「下一步」直接跳到验证码栏；验证码栏按「完成」直接提交登录。
+ * 登录（覆盖页），顶部两种方式二选一：
+ *  - 验证码：手机号在上、验证码在下的两个输入框，点「下一步」跳下一栏，「完成」直接提交；
+ *  - 扫码：手表显示二维码，手机扫码当键盘输入，登录仍在本机完成。
+ * 切换在同一个页面内完成，不跳新的覆盖层，退出登录也不会多一层返回。
  */
 @Composable
 fun LoginScreen(
@@ -71,15 +78,21 @@ fun LoginScreen(
 ) {
     val state by actions.ui.collectAsState()
     val s = LocalStrings.current
+    val english = s === stringsOf(CloudSettings.LANG_EN)
     val form = state.login
     val listState = rememberTransformingLazyColumnState()
     val transformation = rememberTransformationSpec()
     val haptic = rememberClickHaptic()
     val focusManager = LocalFocusManager.current
 
-    // 离开页面时收起输入法；扫码页自己负责释放临时端口
+    // 离开页面时收起输入法；扫码用的端口在 ViewModel 里随覆盖层一起释放
     DisposableEffect(Unit) {
         onDispose { focusManager.clearFocus(force = true) }
+    }
+
+    // 切到扫码方式时把二维码顶上来，圆屏上不用再滚一下才看得全
+    LaunchedEffect(state.loginMethod, state.qrLogin.url) {
+        if (state.loginMethod == LoginMethod.QR) listState.requestScrollToItem(2, 0)
     }
 
     ScreenScaffold(scrollState = listState, modifier = modifier) { padding ->
@@ -99,25 +112,29 @@ fun LoginScreen(
                 }
             }
 
-            // 扫码登录：手表上不用打字，手机扫码后当键盘用
-            item(key = "qr") {
-                Button(
-                    onClick = {
+            // 两种登录方式：验证码 / 扫码
+            item(key = "method") {
+                MethodSwitch(
+                    method = state.loginMethod,
+                    codeLabel = s.loginByCode,
+                    qrLabel = s.loginByQr,
+                    onSelect = { method ->
+                        haptic()
+                        actions.setLoginMethod(method)
+                    }
+                )
+            }
+
+            if (state.loginMethod == LoginMethod.QR) {
+                qrLoginItems(
+                    state = state.qrLogin,
+                    english = english,
+                    onAgain = {
                         haptic()
                         actions.openQrLogin()
-                    },
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation),
-                    colors = ButtonDefaults.filledTonalButtonColors()
-                ) {
-                    Icon(
-                        Icons.Rounded.QrCodeScanner,
-                        contentDescription = null,
-                        modifier = Modifier.size(ButtonDefaults.IconSize)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(s.qrLogin, maxLines = 1)
-                }
+                    }
+                )
+                return@TransformingLazyColumn
             }
 
             // 手机号（上）
@@ -285,5 +302,56 @@ private fun LoginField(
                     .onFocusChanged { focused = it.isFocused }
             )
         }
+    }
+}
+
+/**
+ * 登录方式切换：一个胶囊里并排两个选项，选中的用主题色填满。
+ * 放在标题下方第一项，切过去就在同一页里换内容，不另开覆盖层。
+ */
+@Composable
+private fun MethodSwitch(
+    method: LoginMethod,
+    codeLabel: String,
+    qrLabel: String,
+    onSelect: (LoginMethod) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        MethodPill(codeLabel, method == LoginMethod.CODE, Modifier.weight(1f)) { onSelect(LoginMethod.CODE) }
+        MethodPill(qrLabel, method == LoginMethod.QR, Modifier.weight(1f)) { onSelect(LoginMethod.QR) }
+    }
+}
+
+@Composable
+private fun MethodPill(
+    text: String,
+    selected: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier
+            .clip(CircleShape)
+            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+            .clickable { onClick() }
+            .defaultMinSize(minHeight = 30.dp)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
