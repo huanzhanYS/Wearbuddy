@@ -59,6 +59,8 @@ import com.wearbuddy.nxym.presentation.screens.SessionsScreen
 import com.wearbuddy.nxym.presentation.screens.StorageScreen
 import com.wearbuddy.nxym.presentation.screens.TaskDetailScreen
 import com.wearbuddy.nxym.presentation.screens.WorkspaceScreen
+import com.wearbuddy.nxym.presentation.theme.LiquidBackdrop
+import com.wearbuddy.nxym.presentation.theme.LocalGlassEnabled
 import com.wearbuddy.nxym.presentation.theme.WearbuddyTheme
 import com.wearbuddy.nxym.vm.AppViewModel
 import com.wearbuddy.nxym.vm.CloudModule
@@ -84,6 +86,7 @@ fun WearbuddyApp(viewModel: AppViewModel, updateModel: com.wearbuddy.nxym.vm.Upd
     val language by rememberStateOf(ui) { it.language }
     val fontScale by rememberStateOf(ui) { it.fontScale }
     val hapticsEnabled by rememberStateOf(ui) { it.hapticsEnabled }
+    val glassEnabled by rememberStateOf(ui) { it.glassEnabled }
     val toast by rememberStateOf(ui) { it.toast }
     val loginAlert by rememberStateOf(ui) { it.loginAlert }
     val loginExpiresAt by rememberStateOf(ui) { it.loginExpiresAt }
@@ -92,8 +95,17 @@ fun WearbuddyApp(viewModel: AppViewModel, updateModel: com.wearbuddy.nxym.vm.Upd
         LocalStrings provides stringsOf(language),
         LocalHapticsEnabled provides hapticsEnabled
     ) {
-        WearbuddyTheme(themeColor = themeColor, fontScale = fontScale) {
-            AppScaffold {
+        WearbuddyTheme(themeColor = themeColor, fontScale = fontScale, glassEnabled = glassEnabled) {
+            // 液态玻璃的底铺在最下面：页面自身是透明的，所以整屏（含顶部时钟区）
+            // 都能看到这层渐变；关闭时它不参与绘制，一行都不用跑。
+            Box(Modifier.fillMaxSize()) {
+            if (glassEnabled) LiquidBackdrop()
+            // 显式指定前景色：玻璃模式下 background 是透明的，
+            // 默认的 contentColorFor(background) 会算成 Unspecified，让没写颜色的文字变黑。
+            AppScaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentColor = MaterialTheme.colorScheme.onBackground
+            ) {
                 // Pager 状态必须放在覆盖层之外：否则打开/关闭子页面会重建 Pager，
                 // 导致返回时总是落回任务首页。
                 val pagerState = rememberPagerState(initialPage = 0) { 3 }
@@ -188,6 +200,7 @@ fun WearbuddyApp(viewModel: AppViewModel, updateModel: com.wearbuddy.nxym.vm.Upd
                     }
                 )
             }
+            }
         }
     }
 }
@@ -204,7 +217,11 @@ private fun OverlayScreen(overlay: Overlay, active: Boolean, onSwipedAway: () ->
     // The actual parent stays in the stack, visible beneath the foreground during the gesture.
     SwipeToDismissBox(state = dismissState, userSwipeEnabled = active) { isBackground ->
         if (isBackground) return@SwipeToDismissBox
-        val visible = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        // 玻璃模式下页面背景是透明的，覆盖层必须自己再铺一层底，
+        // 否则会把下面的列表文字透上来。关掉玻璃时仍是原来的纯色底。
+        val glass = LocalGlassEnabled.current
+        val visible = if (glass) Modifier.fillMaxSize()
+        else Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         val layer = if (active) visible else visible.semantics { hideFromAccessibility() }
         // 覆盖层自己就是当前屏幕：必须直接把 active 传下去。
         // 不能写成 `active && LocalScreenIsActive.current`——根页面在打开覆盖层时
@@ -212,6 +229,7 @@ private fun OverlayScreen(overlay: Overlay, active: Boolean, onSwipedAway: () ->
         // requestFocusOnHierarchyActive() 不再执行，实体表冠随之失效。
         CompositionLocalProvider(LocalScreenIsActive provides active) {
         Box(layer) {
+        if (glass) LiquidBackdrop()
         when (overlay) {
             Overlay.NewChat -> com.wearbuddy.nxym.presentation.screens.NewChatScreen(viewModel, edgeModifier)
             is Overlay.TaskDetail -> TaskDetailScreen(viewModel, edgeModifier)

@@ -109,6 +109,11 @@ interface LocalizedStrings {
     val fontSize: String
     val ttsSetting: String
     val hapticsSetting: String
+    /** 实验性功能分组标题与其中的开关。 */
+    val experimentalTitle: String
+    val glassMode: String
+    val glassHint: String
+    val experimentalBadge: String
     // 应用内安装
     val installMethod: String
     val installAuto: String
@@ -296,6 +301,10 @@ private object ZhStrings : LocalizedStrings {
     override val fontSize = "字体大小"
     override val ttsSetting = "朗读设置"
     override val hapticsSetting = "触感反馈"
+    override val experimentalTitle = "实验性功能"
+    override val glassMode = "全局液态玻璃"
+    override val glassHint = "卡片、按钮和弹窗变成半透明玻璃，背景是缓慢流动的主题色光斑。实验性功能，可能影响流畅度与耗电，可随时关闭。"
+    override val experimentalBadge = "实验"
     override val installMethod = "安装方式"
     override val installAuto = "自动（优先 Shizuku）"
     override val installSilent = "Shizuku 静默安装"
@@ -480,6 +489,10 @@ private object EnStrings : LocalizedStrings {
     override val fontSize = "Font size"
     override val ttsSetting = "Speak results"
     override val hapticsSetting = "Haptics"
+    override val experimentalTitle = "Experimental"
+    override val glassMode = "Liquid glass"
+    override val glassHint = "Cards, buttons and dialogs turn translucent over a slowly drifting colour wash. Experimental: may affect smoothness and battery. Turn it off anytime."
+    override val experimentalBadge = "Beta"
     override val installMethod = "Install method"
     override val installAuto = "Auto (Shizuku first)"
     override val installSilent = "Shizuku silent"

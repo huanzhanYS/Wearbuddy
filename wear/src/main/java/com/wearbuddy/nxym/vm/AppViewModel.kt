@@ -194,6 +194,8 @@ data class UiState(
     val fontScale: String = CloudSettings.FONT_STANDARD,
     val ttsEnabled: Boolean = false,
     val hapticsEnabled: Boolean = true,
+    /** 实验性：全局液态玻璃（半透明卡片 + 流动背景）。 */
+    val glassEnabled: Boolean = false,
     /** 应用内安装方式：auto / silent / harmony / system。 */
     val installMode: String = InstallMode.AUTO.key,
     /** Shizuku 状态：absent / stopped / denied / ready。 */
@@ -241,6 +243,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             fontScale = settings.fontScale,
             ttsEnabled = settings.ttsEnabled,
             hapticsEnabled = settings.hapticsEnabled,
+            glassEnabled = settings.glassEnabled,
             installMode = installPrefs.mode.key,
             shizukuState = ShizukuAccess.state(app).name.lowercase(),
             adbHost = installPrefs.adbHost,
@@ -850,7 +853,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { UiState(overlay = Overlay.Accounts, projects = projectStore.load(),
             selectedModel = settings.selectedModel, themeColor = settings.themeColor,
             language = settings.language, fontScale = settings.fontScale,
-            ttsEnabled = settings.ttsEnabled, hapticsEnabled = settings.hapticsEnabled) }
+            ttsEnabled = settings.ttsEnabled, hapticsEnabled = settings.hapticsEnabled,
+            glassEnabled = settings.glassEnabled) }
         repo = buildRepo()
         bindRepo()
         if (settings.isLoggedIn) loadUsage() else openLogin()
@@ -1126,7 +1130,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             profileJob?.cancel()
             _ui.update { UiState(themeColor = settings.themeColor, language = settings.language,
                 fontScale = settings.fontScale, ttsEnabled = settings.ttsEnabled,
-                hapticsEnabled = settings.hapticsEnabled, projects = projectStore.load()) }
+                hapticsEnabled = settings.hapticsEnabled, glassEnabled = settings.glassEnabled,
+                projects = projectStore.load()) }
             candidate.themeColor = _ui.value.themeColor
             candidate.language = _ui.value.language
             candidate.fontScale = _ui.value.fontScale
@@ -1188,6 +1193,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setHapticsEnabled(enabled: Boolean) {
         settings.hapticsEnabled = enabled
         _ui.update { it.copy(hapticsEnabled = enabled) }
+    }
+
+    /** 实验性开关：全局液态玻璃。立即生效，无需重启。 */
+    fun setGlassEnabled(enabled: Boolean) {
+        settings.glassEnabled = enabled
+        _ui.update { it.copy(glassEnabled = enabled) }
     }
 
     // ---------- 应用内安装 ----------

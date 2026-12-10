@@ -120,15 +120,20 @@ fun fontScaleOf(fontScale: String): Float = when (fontScale) {
 fun WearbuddyTheme(
     themeColor: String = CloudSettings.THEME_BLUE,
     fontScale: String = CloudSettings.FONT_STANDARD,
+    /** 实验性：全局液态玻璃。开启后容器色半透明，背景换成流动渐变。 */
+    glassEnabled: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val density = LocalDensity.current
     val scale = fontScaleOf(fontScale)
+    val baseScheme = colorSchemeOf(themeColor)
+    val scheme = if (glassEnabled) glassColorScheme(baseScheme) else baseScheme
     CompositionLocalProvider(
-        LocalDensity provides Density(density.density, density.fontScale * scale)
+        LocalDensity provides Density(density.density, density.fontScale * scale),
+        LocalGlassEnabled provides glassEnabled
     ) {
         MaterialTheme(
-            colorScheme = colorSchemeOf(themeColor),
+            colorScheme = scheme,
             content = content
         )
     }

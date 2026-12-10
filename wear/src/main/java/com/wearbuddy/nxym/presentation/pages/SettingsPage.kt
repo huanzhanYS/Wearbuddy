@@ -24,6 +24,7 @@ import com.wearbuddy.nxym.presentation.theme.colorSchemeOf
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
@@ -279,6 +280,58 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                 ) }
 
             }
+            // 实验性功能：默认关闭，出问题随时能关回来。
+            // 液态玻璃是全局的（卡片 / 按钮 / 弹窗容器色 + 背景），所以放在主题设置同一页。
+            item {
+                ListHeader(modifier = Modifier.fillMaxWidth(), transformation = null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(s.experimentalTitle)
+                        Spacer(Modifier.size(6.dp))
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.20f))
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                s.experimentalBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                SwitchButton(
+                    checked = state.glassEnabled,
+                    onCheckedChange = { enabled ->
+                        haptic()
+                        actions.setGlassEnabled(enabled)
+                    },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation),
+                    icon = {
+                        Icon(
+                            Icons.Rounded.Gradient,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    label = { Text(s.glassMode) }
+                )
+            }
+            item {
+                Text(
+                    s.glassHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+            }
+
             item { SettingRow(if (state.language == "zh") "检测更新" else "Check for updates", onCheckUpdate, icon = Icons.Rounded.SystemUpdate,
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
                     transformation = SurfaceTransformation(transformation)

@@ -129,6 +129,14 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
         get() = prefs.getBoolean(KEY_HAPTICS, true)
         set(value) = prefs.edit().putBoolean(KEY_HAPTICS, value).apply()
 
+    /**
+     * 实验性：全局液态玻璃（半透明卡片 + 缓慢流动的彩色背景）。
+     * 默认关闭，属于「实验性功能」里的开关，出问题可随时关掉。
+     */
+    var glassEnabled: Boolean
+        get() = prefs.getBoolean(KEY_GLASS, false)
+        set(value) = prefs.edit().putBoolean(KEY_GLASS, value).apply()
+
     /** 官方登录页地址（auth-v2 链路，实测能收到短信的就是这一个）。 */
     fun loginPageUrl(): String {
         val root = baseUrl.trimEnd('/').ifBlank { DEFAULT_BASE_URL }
@@ -229,5 +237,6 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
         private const val KEY_FONT_SCALE = "font_scale"
         private const val KEY_TTS = "tts_enabled"
         private const val KEY_HAPTICS = "haptics_enabled"
+        private const val KEY_GLASS = "glass_enabled"
     }
 }
