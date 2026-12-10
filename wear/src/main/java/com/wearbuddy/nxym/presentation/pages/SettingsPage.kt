@@ -387,6 +387,7 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
             adbHost = state.adbHost,
             adbPort = state.adbPort,
             adbState = state.adbState,
+            adbDetail = state.adbDetail,
             onPick = {
                 actions.setInstallMode(it)
                 dialog = null
@@ -433,6 +434,7 @@ private fun InstallModeDialog(
     adbHost: String,
     adbPort: Int,
     adbState: String,
+    adbDetail: String,
     onPick: (String) -> Unit,
     onGrant: () -> Unit,
     onTestAdb: () -> Unit,
@@ -498,7 +500,8 @@ private fun InstallModeDialog(
                     Text(
                         when (adbState) {
                             "ok" -> s.adbOk
-                            "fail" -> "${s.adbFail}（${s.adbHint}）"
+                            // 失败时直接给出每个地址的结果：拒绝连接＝端口没开，等待授权＝弹窗没点允许
+                            "fail" -> adbDetail.ifBlank { "${s.adbFail}（${s.adbHint}）" }
                             "testing" -> s.adbTesting
                             else -> s.adbHint
                         },

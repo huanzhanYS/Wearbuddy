@@ -26,6 +26,17 @@ internal class InstallPreferences(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("wearbuddy_device", Context.MODE_PRIVATE)
 
+    init {
+        // 早期版本可能把地址留在 WLAN IP 上；HarmonyOS 手表一律以本机 5555 为准。
+        if (!prefs.getBoolean(KEY_ADB_FIXED, false)) {
+            prefs.edit()
+                .putString(KEY_ADB_HOST, DEFAULT_ADB_HOST)
+                .putInt(KEY_ADB_PORT, DEFAULT_ADB_PORT)
+                .putBoolean(KEY_ADB_FIXED, true)
+                .apply()
+        }
+    }
+
     var mode: InstallMode
         get() = InstallMode.of(prefs.getString(KEY_MODE, null))
         set(value) = prefs.edit().putString(KEY_MODE, value.key).apply()
@@ -35,13 +46,16 @@ internal class InstallPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_RELAUNCH, true)
         set(value) = prefs.edit().putBoolean(KEY_RELAUNCH, value).apply()
 
-    /** HarmonyOS 模式下的 adbd 地址与端口（无线调试默认 5555）。 */
+    /**
+     * HarmonyOS 模式下的 adbd 地址与端口，固定为 `127.0.0.1:5555`：
+     * 手表打开「无线调试 / 本机调试」后 adbd 就监听在本机 5555。
+     */
     var adbHost: String
-        get() = prefs.getString(KEY_ADB_HOST, "127.0.0.1").orEmpty()
+        get() = prefs.getString(KEY_ADB_HOST, DEFAULT_ADB_HOST).orEmpty()
         set(value) = prefs.edit().putString(KEY_ADB_HOST, value.trim()).apply()
 
     var adbPort: Int
-        get() = prefs.getInt(KEY_ADB_PORT, 5555)
+        get() = prefs.getInt(KEY_ADB_PORT, DEFAULT_ADB_PORT)
         set(value) = prefs.edit().putInt(KEY_ADB_PORT, value.coerceIn(1, 65535)).apply()
 
     /** 正在安装的目标版本号；下次启动时用它判断"装完了没有"。 */
@@ -86,7 +100,10 @@ internal class InstallPreferences(context: Context) {
 
     companion object {
         const val STATUS_NONE = Int.MIN_VALUE
+        const val DEFAULT_ADB_HOST = "127.0.0.1"
+        const val DEFAULT_ADB_PORT = 5555
         private const val KEY_MODE = "install_mode"
+        private const val KEY_ADB_FIXED = "install_adb_fixed"
         private const val KEY_RELAUNCH = "install_relaunch"
         private const val KEY_ADB_HOST = "install_adb_host"
         private const val KEY_ADB_PORT = "install_adb_port"

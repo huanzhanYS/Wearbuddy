@@ -23,6 +23,9 @@ import java.io.File
  */
 internal object ApkInstaller {
     const val ACTION_INSTALL_RESULT = "com.wearbuddy.nxym.action.INSTALL_RESULT"
+
+    /** HarmonyOS 手表上 adbd 的固定回环地址。 */
+    const val LOOPBACK = "127.0.0.1"
     private const val REMOTE_APK = "/data/local/tmp/wearbuddy-update.apk"
     /** 生成 shell 脚本时用的美元符，避免 Kotlin 模板插值。 */
     private const val SH = "\u0024"
@@ -146,7 +149,9 @@ internal object ApkInstaller {
         val key = runCatching { AdbKeys.loadOrCreate(context) }
             .getOrElse { return Silent(false, "无法生成 ADB 密钥：${it.message?.take(40)}") }
         var lastError: Throwable? = null
+        val tried = mutableListOf<String>()
         for (candidate in adbCandidates(host)) {
+            tried += "$candidate:$port"
             try {
                 // 先单独一条连接推包，避免推流和安装命令共用会话时状态串扰。
                 AdbSession(candidate, port, key).use { session ->
@@ -155,8 +160,8 @@ internal object ApkInstaller {
                         return Silent(false, "安装包推送失败，请检查手表存储空间")
                     }
                 }
-            } catch (e: java.net.ConnectException) {
-                // 有些 ROM 的 adbd 只监听 WLAN 地址，换下一个候选地址。
+            } catch (e: AdbConnectFailed) {
+                // 这个地址连不上（端口没开 / 包被丢弃）：换下一个候选，别直接判死。
                 lastError = e
                 continue
             } catch (e: Exception) {
@@ -164,7 +169,7 @@ internal object ApkInstaller {
             }
             return installOverAdb(candidate, port, key)
         }
-        return Silent(false, adbError(lastError ?: java.io.IOException("没有可用的 ADB 地址")))
+        return Silent(false, adbError(lastError ?: java.io.IOException("没有可用的 ADB 地址"), tried))
     }
 
     private fun installOverAdb(host: String, port: Int, key: java.security.KeyPair): Silent = try {
@@ -190,7 +195,7 @@ internal object ApkInstaller {
     } catch (e: Exception) {
         // 会话中途断开（超时、息屏断网）时脚本可能停在「已冻结」那一步，补一次解冻。
         restoreInstaller(host, port, key)
-        Silent(false, adbError(e))
+        Silent(false, adbError(e, listOf("$host:$port")))
     }
 
     /**
@@ -231,12 +236,27 @@ internal object ApkInstaller {
     }
 
     /**
-     * 默认先试 loopback，再试 WLAN 地址：有的手表 adbd 只绑定 wlan0，
-     * 手表上又不好手输 IP，自动探测能省掉这一步。
+     * 固定按「127.0.0.1:5555 → 手填地址 → 本机 WLAN 地址」的顺序试。
+     *
+     * HarmonyOS 手表开了「无线调试 / 本机调试」后 adbd 监听在本机 5555，
+     * 所以 loopback 永远排第一；有的 ROM 只把 adbd 绑在 wlan0 上，
+     * 手表上又不好手输 IP，连不上时自动补一个 WLAN 候选，免得用户卡住。
      */
-    private fun adbCandidates(host: String): List<String> {
-        if (host.isNotBlank() && host != "127.0.0.1") return listOf(host)
-        val result = mutableListOf("127.0.0.1")
+    private fun adbCandidates(host: String): List<String> = adbHostOrder(host, lanAddresses())
+
+    /** 候选顺序是纯逻辑，单测固定「本机 5555 永远第一」。 */
+    internal fun adbHostOrder(host: String, lanHosts: List<String>): List<String> {
+        val result = mutableListOf(LOOPBACK)
+        val custom = host.trim()
+        if (custom.isNotEmpty() && custom != LOOPBACK && custom != "localhost") result.add(custom)
+        for (lan in lanHosts) {
+            if (lan.isNotBlank() && lan !in result) result.add(lan)
+        }
+        return result
+    }
+
+    private fun lanAddresses(): List<String> {
+        val result = mutableListOf<String>()
         runCatching {
             val interfaces = java.net.NetworkInterface.getNetworkInterfaces()
             while (interfaces.hasMoreElements()) {
@@ -246,7 +266,7 @@ internal object ApkInstaller {
                 while (addresses.hasMoreElements()) {
                     val address = addresses.nextElement()
                     if (address is java.net.Inet4Address && !address.isLoopbackAddress && !address.isLinkLocalAddress) {
-                        address.hostAddress?.let { if (it !in result) result.add(it) }
+                        address.hostAddress?.let { result.add(it) }
                     }
                 }
             }
@@ -254,18 +274,43 @@ internal object ApkInstaller {
         return result
     }
 
-    /** 试连一次 adbd 并执行 echo，成功返回输出，失败返回 null。设置页用来测通道。 */
-    fun testAdb(context: Context, host: String, port: Int, timeoutMs: Int = 60_000): String? = runCatching {
-        val key = AdbKeys.loadOrCreate(context)
-        AdbSession(host, port, key).use { session ->
-            session.connect(timeoutMs)
-            session.shell("echo wearbuddy-ok", 15_000)
+    /**
+     * 试连 adbd 并执行 echo，返回「是否连上 + 每个候选地址的结果」。
+     *
+     * 安装时是「loopback 连不上就试 WLAN」，测试连接必须走同样的顺序，
+     * 否则会出现"测试不通过、实际能装"的错觉；失败时把每个地址的原因列出来，
+     * 用户一眼能看出是端口没开（拒绝连接）还是授权弹窗没点（等待授权超时）。
+     */
+    fun probeAdb(context: Context, host: String, port: Int, timeoutMs: Int = 30_000): Pair<Boolean, String> {
+        val key = runCatching { AdbKeys.loadOrCreate(context) }.getOrNull()
+            ?: return false to "无法生成 ADB 密钥"
+        val notes = mutableListOf<String>()
+        for (candidate in adbCandidates(host)) {
+            val target = "$candidate:$port"
+            try {
+                AdbSession(candidate, port, key).use { session ->
+                    session.connect(timeoutMs)
+                    val output = session.shell("echo wearbuddy-ok", 15_000)
+                    if (output.contains("wearbuddy-ok")) return true to "已连接 $target"
+                    notes += "$target 无回显"
+                }
+            } catch (e: AdbConnectFailed) {
+                notes += "$target " + if (e.cause is java.net.SocketTimeoutException) "连接超时" else "拒绝连接"
+            } catch (e: java.net.SocketTimeoutException) {
+                notes += "$target 已连上但等待授权超时"
+            } catch (e: Exception) {
+                notes += "$target " + (e.message ?: e.javaClass.simpleName).take(40)
+            }
         }
-    }.getOrNull()?.takeIf { it.contains("wearbuddy-ok") }
+        return false to notes.joinToString("；")
+    }
 
-    private fun adbError(error: Throwable): String = when (error) {
-        is java.net.ConnectException ->
-            "连不上本机 ADB：请打开 设置 → 开发者选项 → 无线调试（默认端口 5555）"
+    private fun adbError(error: Throwable, tried: List<String> = emptyList()): String = when (error) {
+        is AdbConnectFailed, is java.net.ConnectException -> {
+            val addresses = tried.ifEmpty { listOf("${ApkInstaller.LOOPBACK}:5555") }.joinToString(" / ")
+            "连不上 ADB（已试 $addresses）：先在开发者选项打开「无线调试 / 本机调试」，" +
+                "端口保持 5555，手表弹出「允许调试」时点允许再试"
+        }
         is java.net.SocketTimeoutException ->
             "等待 ADB 授权超时：请在手表弹窗点「允许」后重试"
         is java.net.UnknownHostException -> "ADB 地址无效，请在设置里检查"

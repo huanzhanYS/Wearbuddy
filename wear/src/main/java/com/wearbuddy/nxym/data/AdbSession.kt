@@ -25,6 +25,10 @@ import java.security.interfaces.RSAPublicKey
  * 只实现安装所需的一条路径：CNXN / AUTH / OPEN / WRTE / CLSE，
  * 不声明 shell_v2，输出按原始字节流读取，避免解析 shell 协议头。
  */
+/** 连不上目标地址（端口没监听 / 包被丢弃）：可以换下一个候选地址再试。 */
+internal class AdbConnectFailed(val host: String, val port: Int, cause: Throwable) :
+    IOException("连不上 $host:$port", cause)
+
 internal class AdbSession(
     private val host: String,
     private val port: Int,
@@ -36,11 +40,27 @@ internal class AdbSession(
     private var maxPayload = AdbProtocol.MAX_PAYLOAD
     private var nextLocalId = 1
 
+    private companion object {
+        /** 建立 TCP 的时间上限；连不上就别让安装干等。 */
+        const val CONNECT_TIMEOUT_MS = 5_000
+    }
+
     fun connect(authTimeoutMs: Int = 90_000) {
         val connection = Socket().apply {
             tcpNoDelay = true
             soTimeout = authTimeoutMs
-            connect(InetSocketAddress(host, port), 5_000)
+        }
+        try {
+            // 端口没开时会立刻 ConnectException；有的 ROM 直接把包丢掉，
+            // 于是 5 秒后是 SocketTimeoutException——两种都算"这个地址连不上"，
+            // 交给调用方换下一个候选地址继续试。
+            connection.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+        } catch (e: java.net.ConnectException) {
+            runCatching { connection.close() }
+            throw AdbConnectFailed(host, port, e)
+        } catch (e: SocketTimeoutException) {
+            runCatching { connection.close() }
+            throw AdbConnectFailed(host, port, e)
         }
         socket = connection
         input = DataInputStream(BufferedInputStream(connection.getInputStream()))

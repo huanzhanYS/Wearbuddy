@@ -201,6 +201,8 @@ data class UiState(
     /** HarmonyOS 模式的 adbd 地址（默认本机 5555）。 */
     val adbHost: String = "127.0.0.1",
     val adbPort: Int = 5555,
+    /** 测试连接的结果说明（哪些地址、什么原因），失败时显示在安装方式对话框里。 */
+    val adbDetail: String = "",
     /** ADB 试连状态：unknown / testing / ok / fail。 */
     val adbState: String = "unknown",
     // 登录表单
@@ -1216,12 +1218,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_ui.value.adbState == "testing") return
         val host = installPrefs.adbHost
         val port = installPrefs.adbPort
-        _ui.update { it.copy(adbState = "testing") }
+        _ui.update { it.copy(adbState = "testing", adbDetail = "") }
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                ApkInstaller.testAdb(getApplication(), host, port) != null
+            val (ok, detail) = withContext(Dispatchers.IO) {
+                ApkInstaller.probeAdb(getApplication(), host, port)
             }
-            _ui.update { it.copy(adbState = if (ok) "ok" else "fail") }
+            _ui.update { it.copy(adbState = if (ok) "ok" else "fail", adbDetail = detail) }
         }
     }
 

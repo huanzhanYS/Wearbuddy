@@ -35,6 +35,19 @@ class ApkInstallerTest {
         assertTrue(ApkInstaller.explain("Performing Streamed Install", 124).contains("超时"))
     }
 
+    @Test fun loopbackStaysFirstWhateverIsSaved() {
+        // HarmonyOS 手表的 adbd 就在本机 5555：不管偏好里存了什么，127.0.0.1 都排第一
+        assertEquals(listOf("127.0.0.1"), ApkInstaller.adbHostOrder("", emptyList()))
+        // localhost 与 127.0.0.1 视同同一个地址，不重复追加
+        assertEquals(listOf("127.0.0.1"), ApkInstaller.adbHostOrder("127.0.0.1", listOf("127.0.0.1")))
+        assertEquals(listOf("127.0.0.1"), ApkInstaller.adbHostOrder("localhost", emptyList()))
+        assertEquals(
+            listOf("127.0.0.1", "192.168.1.9", "192.168.1.8"),
+            ApkInstaller.adbHostOrder(" 192.168.1.9 ", listOf("192.168.1.8", "192.168.1.9", ""))
+        )
+        assertEquals(listOf("127.0.0.1", "192.168.1.8"), ApkInstaller.adbHostOrder("", listOf("192.168.1.8")))
+    }
+
     @Test fun installModeFallsBackToAuto() {
         assertEquals(InstallMode.AUTO, InstallMode.of(null))
         assertEquals(InstallMode.AUTO, InstallMode.of(""))
