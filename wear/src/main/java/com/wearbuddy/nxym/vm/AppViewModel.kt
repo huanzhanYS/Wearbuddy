@@ -3,6 +3,8 @@ package com.wearbuddy.nxym.vm
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -36,6 +38,7 @@ import com.wearbuddy.nxym.data.ApkInstaller
 import com.wearbuddy.nxym.data.ChatHistoryCache
 import com.wearbuddy.nxym.data.InstallMode
 import com.wearbuddy.nxym.data.InstallPreferences
+import com.wearbuddy.nxym.data.LoginBridge
 import com.wearbuddy.nxym.data.ShizukuAccess
 import com.wearbuddy.nxym.data.Task
 import com.wearbuddy.nxym.data.TaskRepository
@@ -88,6 +91,7 @@ sealed interface Overlay {
     data object AddProject : Overlay
     data object ModelPicker : Overlay
     data object Login : Overlay
+    data object QrLogin : Overlay
     data object Accounts : Overlay
     data object About : Overlay
     data object Storage : Overlay
@@ -117,6 +121,19 @@ data class LoginForm(
     val error: String? = null
 )
 
+/**
+ * 扫码登录弹窗状态。[url] 是二维码里的地址，[status] 取 [LoginBridge] 的常量。
+ */
+data class QrLoginState(
+    val visible: Boolean = false,
+    val url: String = "",
+    val host: String = "",
+    val port: Int = 0,
+    val status: String = "",
+    val message: String = "",
+    val countdown: Int = 0
+)
+
 data class UiState(
     val overlay: Overlay? = null,
     val tasks: List<Task> = emptyList(),
@@ -128,6 +145,8 @@ data class UiState(
     val loginExpiresAt: Long = 0L,
     /** 非空表示要弹「登录即将过期」开屏提醒；等级越高剩的时间越少。 */
     val loginAlert: ExpiryLevel? = null,
+    /** 扫码登录弹窗。 */
+    val qrLogin: QrLoginState = QrLoginState(),
     val nickname: String = "",
     val avatarUrl: String = "",
     val phone: String = "",
@@ -852,7 +871,126 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelLogin() {
         countdownJob?.cancel()
         loginFlow = null
+        stopQrLogin()
         _ui.update { it.copy(overlay = null, login = LoginForm()) }
+    }
+
+    // ---------- 扫码登录 ----------
+
+    private var loginBridge: LoginBridge? = null
+    private var qrExpireJob: Job? = null
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    /**
+     * 起一个局域网中转页并把地址画成二维码：手机扫码后当键盘用，
+     * 真正的登录仍然由手表侧的 [NativeLogin] 完成，登录态也落在手表本地。
+     */
+    fun openQrLogin() {
+        stopQrLogin()
+        val bridge = LoginBridge(
+            onSendCode = { phone -> mainHandler.post { qrSendCode(phone) } },
+            onVerify = { phone, code -> mainHandler.post { qrVerify(phone, code) } },
+            onCancel = { mainHandler.post { stopQrLogin() } }
+        )
+        val session = bridge.start()
+        if (session == null) {
+            _ui.update {
+                it.copy(
+                    overlay = Overlay.QrLogin,
+                    qrLogin = QrLoginState(
+                        visible = true,
+                        status = LoginBridge.STATUS_ERROR,
+                        message = "手表没连上 WiFi，扫码登录需要手表和手机在同一个网络"
+                    )
+                )
+            }
+            return
+        }
+        loginBridge = bridge
+        _ui.update {
+            it.copy(
+                overlay = Overlay.QrLogin,
+                qrLogin = QrLoginState(
+                    visible = true,
+                    url = session.url,
+                    host = session.host,
+                    port = session.port,
+                    status = LoginBridge.STATUS_WAIT
+                )
+            )
+        }
+        qrExpireJob = viewModelScope.launch {
+            delay(QR_LOGIN_TIMEOUT_MS)
+            loginBridge?.setStatus(LoginBridge.STATUS_CLOSED)
+            stopQrLogin()
+        }
+    }
+
+    /** 关掉扫码登录页，同时释放监听端口。 */
+    fun stopQrLogin() {
+        releaseBridge()
+        _ui.update {
+            when {
+                it.overlay == Overlay.QrLogin -> it.copy(overlay = Overlay.Login, qrLogin = QrLoginState())
+                it.qrLogin.visible -> it.copy(qrLogin = QrLoginState())
+                else -> it
+            }
+        }
+    }
+
+    private fun releaseBridge() {
+        qrExpireJob?.cancel()
+        qrExpireJob = null
+        loginBridge?.stop()
+        loginBridge = null
+    }
+
+    private fun qrSendCode(phone: String) {
+        val flow = NativeLogin(loginSettings ?: settings).also { loginFlow = it }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { flow.sendCode(phone) } }
+            result.onSuccess { seconds ->
+                if (seconds == NativeLogin.ALREADY_SIGNED_IN) {
+                    loginFlow = null
+                    finishQrLogin(phone, "已用现有会话登录成功")
+                } else {
+                    val wait = seconds.coerceIn(1, 120)
+                    loginBridge?.setStatus(LoginBridge.STATUS_CODE_SENT, "", wait)
+                    _ui.update {
+                        it.copy(qrLogin = it.qrLogin.copy(status = LoginBridge.STATUS_CODE_SENT, message = "", countdown = wait))
+                    }
+                }
+            }.onFailure { e -> qrFail(e.message ?: "验证码发送失败") }
+        }
+    }
+
+    private fun qrVerify(phone: String, code: String) {
+        val flow = loginFlow
+        if (flow == null) {
+            qrFail("请先在手机上获取验证码")
+            return
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { flow.submit(phone, code) } }
+            result.onSuccess { account ->
+                loginFlow = null
+                finishQrLogin(account)
+            }.onFailure { e -> qrFail(e.message ?: "登录失败，请重试") }
+        }
+    }
+
+    /** 成功：先让手机页面看到「已登录」，再关弹窗并切到主界面。 */
+    private suspend fun finishQrLogin(account: String, toastText: String? = null) {
+        loginBridge?.setStatus(LoginBridge.STATUS_DONE)
+        _ui.update { it.copy(qrLogin = it.qrLogin.copy(status = LoginBridge.STATUS_DONE, message = "")) }
+        delay(QR_DONE_DELAY_MS)
+        releaseBridge()
+        applySignedIn(account, toastText)
+    }
+
+    private fun qrFail(text: String) {
+        loginBridge?.setStatus(LoginBridge.STATUS_ERROR, text)
+        _ui.update { it.copy(qrLogin = it.qrLogin.copy(status = LoginBridge.STATUS_ERROR, message = text)) }
     }
 
     /** 第一步：请求短信验证码，成功后开始倒计时。 */
@@ -923,6 +1061,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun logout() {
+        stopQrLogin()
         viewModelScope.coroutineContext.cancelChildren()
         loginSettings = null
         loginFlow = null
@@ -948,6 +1087,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onSessionExpired() {
+        stopQrLogin()
         settings.markSessionExpired()
         (repo as? CloudTaskRepository)?.close()
         repo = buildRepo()
@@ -1243,6 +1383,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeOverlay() {
+        // 扫码页返回：先释放端口，退回登录页，别把用户甩回主界面。
+        if (_ui.value.overlay == Overlay.QrLogin) {
+            stopQrLogin()
+            return
+        }
         if (_ui.value.overlay == Overlay.Login && (_ui.value.login.sending || _ui.value.login.submitting)) return
         loginSettings = null
         historyJob?.cancel()
@@ -1308,6 +1453,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        /** 二维码有效期：超过这个时间手机页面失效，需重新生成。 */
+        private const val QR_LOGIN_TIMEOUT_MS = 5 * 60 * 1000L
+        /** 登录成功后停留一会儿，让手机页面轮询到「已登录」。 */
+        private const val QR_DONE_DELAY_MS = 1_500L
         /** 详情页打开期间回拉历史的间隔。 */
         private const val HISTORY_REFRESH_INTERVAL = 3_000L
     }

@@ -91,6 +91,7 @@ interface LocalizedStrings {
     val codePlaceholder: String
     val getCode: String
     val submitLogin: String
+    val qrLogin: String
     val logout: String
     val planTitle: String
     val planUnknown: String
@@ -274,6 +275,7 @@ private object ZhStrings : LocalizedStrings {
     override val codePlaceholder = "验证码"
     override val getCode = "获取验证码"
     override val submitLogin = "登录"
+    override val qrLogin = "扫码登录"
     override val logout = "退出登录"
     override val planTitle = "版本"
     override val planUnknown = "体验版"
@@ -454,6 +456,7 @@ private object EnStrings : LocalizedStrings {
     override val codePlaceholder = "SMS code"
     override val getCode = "Get code"
     override val submitLogin = "Sign in"
+    override val qrLogin = "Scan to sign in"
     override val logout = "Sign out"
     override val planTitle = "Plan"
     override val planUnknown = "Trial"

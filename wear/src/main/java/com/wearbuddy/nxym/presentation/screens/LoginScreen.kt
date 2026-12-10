@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -76,7 +77,7 @@ fun LoginScreen(
     val haptic = rememberClickHaptic()
     val focusManager = LocalFocusManager.current
 
-    // 离开页面时收起输入法
+    // 离开页面时收起输入法；扫码页自己负责释放临时端口
     DisposableEffect(Unit) {
         onDispose { focusManager.clearFocus(force = true) }
     }
@@ -95,6 +96,27 @@ fun LoginScreen(
             item(key = "title") {
                 ListHeader(modifier = Modifier.fillMaxWidth()) {
                     Text(s.loginTitle)
+                }
+            }
+
+            // 扫码登录：手表上不用打字，手机扫码后当键盘用
+            item(key = "qr") {
+                Button(
+                    onClick = {
+                        haptic()
+                        actions.openQrLogin()
+                    },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation),
+                    colors = ButtonDefaults.filledTonalButtonColors()
+                ) {
+                    Icon(
+                        Icons.Rounded.QrCodeScanner,
+                        contentDescription = null,
+                        modifier = Modifier.size(ButtonDefaults.IconSize)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(s.qrLogin, maxLines = 1)
                 }
             }
 
@@ -199,6 +221,7 @@ fun LoginScreen(
             }
         }
     }
+
 }
 
 /**

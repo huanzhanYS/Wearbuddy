@@ -27,8 +27,8 @@ android {
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 25
-        versionName = "1.0.0.7"
+        versionCode = 26
+        versionName = "1.0.0.8"
     }
 
     // Release 专用签名：手表侧载与覆盖升级需要固定签名
@@ -100,6 +100,8 @@ dependencies {
     // Shizuku：上传文件时可用 shell 权限读取受限目录（未安装时自动降级）
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    // 登录页「扫码登录」：纯 Java 的二维码编码，只用 core，不引 android 端
+    implementation(libs.zxing.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.junit)
