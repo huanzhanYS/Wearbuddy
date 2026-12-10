@@ -8,6 +8,7 @@ import com.wearbuddy.nxym.BuildConfig
 import com.wearbuddy.nxym.data.ApkInstaller
 import com.wearbuddy.nxym.data.AppRelease
 import com.wearbuddy.nxym.data.AppUpdates
+import com.wearbuddy.nxym.data.InstallGate
 import com.wearbuddy.nxym.data.InstallMode
 import com.wearbuddy.nxym.data.InstallPreferences
 import com.wearbuddy.nxym.data.UpdateDownloads
@@ -33,7 +34,9 @@ internal data class UpdateState(
     /** 非空表示"已经装到这个版本"，用于启动后确认上次静默安装的结果。 */
     val updatedTo: String? = null,
     /** 需要用户先去系统设置允许安装未知来源。 */
-    val needsInstallPermission: Boolean = false
+    val needsInstallPermission: Boolean = false,
+    /** 明确被"未知来源 / 纯净模式"拦下：界面要给可操作的两条出路，而不只是一行红字。 */
+    val blockedBySource: Boolean = false
 ) {
     val downloadFraction: Float get() = if (file != null) 1f else
         (bytes.toDouble() / (release?.size ?: 0).coerceAtLeast(1)).toFloat().coerceIn(0f, 1f)
@@ -78,9 +81,14 @@ class UpdateViewModel(app: Application): AndroidViewModel(app) {
             val message = prefs.lastInstallMessage
             prefs.clearResult()
             if (status != PackageInstaller.STATUS_SUCCESS) {
+                // 未知来源被拦是最常见的一种：原文是英文/厂商文案，直接抛给用户看不懂，
+                // 换成中文并标记 blockedBySource，弹窗会额外给「去开启 / 改用 ADB」两个按钮。
+                val blocked = InstallGate.isSourceBlocked(message)
                 mutable.value = UpdateState(
                     visible = true,
-                    error = "上次安装未完成：${message.ifBlank { "未知原因" }}".take(160)
+                    error = if (blocked) InstallGate.blockedTip()
+                    else "上次安装未完成：${message.ifBlank { "未知原因" }}".take(160),
+                    blockedBySource = blocked
                 )
                 return true
             }
@@ -164,7 +172,18 @@ class UpdateViewModel(app: Application): AndroidViewModel(app) {
                         }
                         return@launch
                     }
-                    // 静默失败不弹错误，先尝试系统通道。
+                    // 静默失败先尝试系统通道；但未知来源被禁时别去弹安装器——
+                    // 那只会得到一句"不允许安装未知来源应用"，不如直接告诉用户怎么开门。
+                    if (!InstallGate.allowed(app)) {
+                        mutable.update {
+                            it.copy(
+                                installing = false, installChannel = "system",
+                                needsInstallPermission = true, blockedBySource = true,
+                                error = InstallGate.blockedTip()
+                            )
+                        }
+                        return@launch
+                    }
                     val launched = startSystemInstall(app, file)
                     mutable.update {
                         it.copy(
@@ -176,9 +195,14 @@ class UpdateViewModel(app: Application): AndroidViewModel(app) {
                     }
                     return@launch
                 }
-                if (!app.packageManager.canRequestPackageInstalls()) {
+                if (!InstallGate.allowed(app)) {
                     mutable.update {
-                        it.copy(installing = false, needsInstallPermission = true, error = "请先允许安装此来源的应用")
+                        it.copy(
+                            installing = false,
+                            needsInstallPermission = true,
+                            blockedBySource = true,
+                            error = InstallGate.blockedTip()
+                        )
                     }
                     return@launch
                 }
@@ -205,6 +229,34 @@ class UpdateViewModel(app: Application): AndroidViewModel(app) {
 
     internal fun consumeInstallPermissionRequest() {
         mutable.update { it.copy(needsInstallPermission = false) }
+    }
+
+    /**
+     * 打开「允许安装未知应用」设置。
+     *
+     * 标准入口在各家 ROM 上未必存在（华为手表尤其），InstallGate 会按
+     * 标准页 → 厂商管家 → 安全设置 → 设置首页 的顺序找，一个都打不开就明说，
+     * 而不是让用户对着"请先允许安装此来源的应用"反复点确认。
+     */
+    internal fun openInstallSettings() {
+        val jump = InstallGate.openSettings(getApplication())
+        mutable.update {
+            it.copy(
+                needsInstallPermission = false,
+                // 清掉拦截标记：否则确认键会一直跳设置，永远走不到"真的重试一次"。
+                // 重新点安装时会再查一次权限，没开门会重新被拦，闭环是安全的。
+                blockedBySource = false,
+                installNote = if (jump.opened) "已打开系统设置，允许本应用安装后回来点「安装」"
+                else "这台手表打不开「未知来源」设置页，请改用 HarmonyOS ADB 模式，或在电脑上执行 adb install"
+            )
+        }
+    }
+
+    /** 未知来源走不通时的正路：切到 HarmonyOS ADB（pm install 不受这项权限限制）并立即重试。 */
+    internal fun installViaAdb() {
+        prefs.mode = InstallMode.HARMONY
+        mutable.update { it.copy(blockedBySource = false, needsInstallPermission = false, error = null) }
+        install()
     }
 
     internal fun dismiss() { job?.cancel(); mutable.update { it.copy(visible = false, downloading = false, installing = false) } }

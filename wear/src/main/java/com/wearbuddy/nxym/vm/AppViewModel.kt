@@ -196,6 +196,8 @@ data class UiState(
     val hapticsEnabled: Boolean = true,
     /** 实验性：全局液态玻璃（半透明卡片 + 流动背景）。 */
     val glassEnabled: Boolean = false,
+    /** 是否已允许本应用安装未知来源（系统安装器通道的前提）。 */
+    val unknownSourcesAllowed: Boolean = true,
     /** 应用内安装方式：auto / silent / harmony / system。 */
     val installMode: String = InstallMode.AUTO.key,
     /** Shizuku 状态：absent / stopped / denied / ready。 */
@@ -244,6 +246,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ttsEnabled = settings.ttsEnabled,
             hapticsEnabled = settings.hapticsEnabled,
             glassEnabled = settings.glassEnabled,
+            unknownSourcesAllowed = com.wearbuddy.nxym.data.InstallGate.allowed(app),
             installMode = installPrefs.mode.key,
             shizukuState = ShizukuAccess.state(app).name.lowercase(),
             adbHost = installPrefs.adbHost,
@@ -1195,6 +1198,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(hapticsEnabled = enabled) }
     }
 
+    /** 去系统设置允许本应用安装未知来源；打开后回前台会自动刷新状态。 */
+    fun openUnknownSourcesSettings() {
+        val jump = com.wearbuddy.nxym.data.InstallGate.openSettings(getApplication())
+        if (!jump.opened) showToast("这台手表打不开「未知来源」设置页，请改用 HarmonyOS ADB 模式")
+    }
+
     /** 实验性开关：全局液态玻璃。立即生效，无需重启。 */
     fun setGlassEnabled(enabled: Boolean) {
         settings.glassEnabled = enabled
@@ -1457,6 +1466,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         foregroundNow = foreground
         repo.setForeground(foreground)
         if (foreground) {
+            // 刚从系统设置回来时，安装权限可能已经变了，重新读一次。
+            val allowed = com.wearbuddy.nxym.data.InstallGate.allowed(getApplication())
+            if (allowed != _ui.value.unknownSourcesAllowed) {
+                _ui.update { it.copy(unknownSourcesAllowed = allowed) }
+            }
             // 回到前台顺带看一眼登录时效，跨过 3 天 / 1 天 / 12 小时阈值时补一次提醒。
             maybeAlertLoginExpiry()
             viewModelScope.launch { repo.refreshSessions() }

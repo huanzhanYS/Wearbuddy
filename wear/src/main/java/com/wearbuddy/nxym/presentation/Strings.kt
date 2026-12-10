@@ -132,6 +132,11 @@ interface LocalizedStrings {
     val shizukuDenied: String
     val shizukuReady: String
     val shizukuGrant: String
+    /** 系统安装器通道的前提：允许本应用安装未知来源。 */
+    val unknownSources: String
+    val unknownSourcesOn: String
+    val unknownSourcesOff: String
+    val unknownSourcesOpen: String
     val storageSetting: String
     // 会话管理 / Agent / 签到
     val sessionsTitle: String
@@ -322,6 +327,10 @@ private object ZhStrings : LocalizedStrings {
     override val shizukuDenied = "未授权"
     override val shizukuReady = "已授权"
     override val shizukuGrant = "去授权"
+    override val unknownSources = "允许安装未知应用"
+    override val unknownSourcesOn = "已允许"
+    override val unknownSourcesOff = "未允许"
+    override val unknownSourcesOpen = "去开启"
     override val storageSetting = "存储空间"
     override val sessionsTitle = "会话管理"
     override val sessionsEmpty = "还没有云端会话"
@@ -510,6 +519,10 @@ private object EnStrings : LocalizedStrings {
     override val shizukuDenied = "Not allowed"
     override val shizukuReady = "Allowed"
     override val shizukuGrant = "Allow"
+    override val unknownSources = "Install unknown apps"
+    override val unknownSourcesOn = "Allowed"
+    override val unknownSourcesOff = "Blocked"
+    override val unknownSourcesOpen = "Allow"
     override val storageSetting = "Storage"
     override val sessionsTitle = "Sessions"
     override val sessionsEmpty = "No cloud sessions yet"

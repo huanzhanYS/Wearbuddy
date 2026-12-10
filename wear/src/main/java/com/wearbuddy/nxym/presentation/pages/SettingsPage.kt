@@ -441,6 +441,8 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
             adbPort = state.adbPort,
             adbState = state.adbState,
             adbDetail = state.adbDetail,
+            unknownSourcesAllowed = state.unknownSourcesAllowed,
+            onOpenUnknownSources = actions::openUnknownSourcesSettings,
             onPick = {
                 actions.setInstallMode(it)
                 dialog = null
@@ -488,6 +490,8 @@ private fun InstallModeDialog(
     adbPort: Int,
     adbState: String,
     adbDetail: String,
+    unknownSourcesAllowed: Boolean,
+    onOpenUnknownSources: () -> Unit,
     onPick: (String) -> Unit,
     onGrant: () -> Unit,
     onTestAdb: () -> Unit,
@@ -529,6 +533,29 @@ private fun InstallModeDialog(
                     if (shizukuState == "denied") {
                         FilledTonalButton(onClick = onGrant, modifier = Modifier.height(40.dp)) {
                             Text(s.shizukuGrant, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            // 系统安装器通道必须先过这一关；放在这里让用户装之前就能看到门开没开。
+            if (current != InstallMode.HARMONY.key) item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${s.unknownSources}：${if (unknownSourcesAllowed) s.unknownSourcesOn else s.unknownSourcesOff}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (unknownSourcesAllowed) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!unknownSourcesAllowed) {
+                        FilledTonalButton(
+                            onClick = onOpenUnknownSources,
+                            modifier = Modifier.height(40.dp)
+                        ) {
+                            Text(s.unknownSourcesOpen, maxLines = 1)
                         }
                     }
                 }

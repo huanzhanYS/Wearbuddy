@@ -36,14 +36,18 @@ fun UpdateDialog(model: UpdateViewModel) {
         when {
             state.needsInstallPermission -> {
                 model.consumeInstallPermissionRequest()
-                runCatching {
+                // 先用 launcher 打开：能回来的话（用户点了允许）可以直接续装。
+                // 标准入口在华为/鸿蒙上经常不存在，launch 会抛 ActivityNotFound，
+                // 这时交给 InstallGate 按厂商顺序再找一圈，实在没有就告知改走 ADB。
+                val opened = runCatching {
                     permissionLauncher.launch(
                         Intent(
                             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                             Uri.parse("package:${context.packageName}")
                         )
                     )
-                }
+                }.isSuccess
+                if (!opened) model.openInstallSettings()
             }
             permissionReturn > handledPermission && state.file != null && !state.installing &&
                 context.packageManager.canRequestPackageInstalls() -> {
@@ -62,6 +66,8 @@ fun UpdateDialog(model: UpdateViewModel) {
         onConfirm = {
             when {
                 state.checking || state.downloading || state.installing -> Unit
+                // 被未知来源拦住时，再点一次安装只会再失败一次，直接带去开门。
+                state.blockedBySource -> model.openInstallSettings()
                 state.updatedTo != null -> model.dismiss()
                 state.file != null -> model.install()
                 state.release != null -> model.download()
@@ -69,7 +75,9 @@ fun UpdateDialog(model: UpdateViewModel) {
                 else -> model.dismiss()
             }
         },
-        onDismiss = model::dismiss
+        onDismiss = model::dismiss,
+        onOpenSettings = model::openInstallSettings,
+        onUseAdb = model::installViaAdb
     )
 }
 
@@ -97,7 +105,9 @@ internal fun UpdatePrompt(
     state: UpdateState,
     channel: String?,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenSettings: () -> Unit = {},
+    onUseAdb: () -> Unit = {}
 ) {
     AlertDialog(
         visible = state.visible,
@@ -162,7 +172,33 @@ internal fun UpdatePrompt(
                 item { Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             state.error?.let { error ->
-                item { Text(error, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                item {
+                    Text(
+                        error,
+                        color = if (state.blockedBySource) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            // 未知来源被禁：给出两条真正能走通的路，而不是让用户反复点「安装」。
+            if (state.blockedBySource) {
+                item {
+                    Column(Modifier.fillMaxWidth()) {
+                        FilledTonalButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.fillMaxWidth().height(40.dp)
+                        ) {
+                            Text("去开启安装权限", maxLines = 1)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        FilledTonalButton(
+                            onClick = onUseAdb,
+                            modifier = Modifier.fillMaxWidth().height(40.dp)
+                        ) {
+                            Text("改用 ADB 安装", maxLines = 1)
+                        }
+                    }
+                }
             }
         }
     )
