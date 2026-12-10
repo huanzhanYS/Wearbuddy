@@ -25,7 +25,11 @@ internal data class CloudEntry(
     val installSource: String = "",
     val childIds: List<String> = emptyList(),
     val isFolder: Boolean = false,
-    val website: String = ""
+    val website: String = "",
+    /** 详情页逐行展示的键值（如积分包的剩余 / 状态 / 到期）。 */
+    val details: List<Pair<String, String>> = emptyList(),
+    /** 详情页的进度值（0..1），为空则不画进度条。 */
+    val progress: Float? = null
 )
 
 internal data class CloudPage(
@@ -210,10 +214,19 @@ internal fun WorkBuddyCloudClient.loadCloudPage(
             )
         }
         CloudTool.Credits -> CloudPage(fetchUsage().packs.mapIndexed { index, pack ->
+            val used = (pack.total - pack.left).coerceAtLeast(0.0)
             CloudEntry(
-                index.toString(), pack.name,
-                "${pack.left} / ${pack.total}",
-                listOfNotNull(pack.status, pack.expireAt).joinToString("\n")
+                id = index.toString(),
+                title = pack.name,
+                summary = "剩余 ${formatCredit(pack.left)} / ${formatCredit(pack.total)}",
+                details = buildList {
+                    add("剩余" to formatCredit(pack.left))
+                    add("总量" to formatCredit(pack.total))
+                    add("已用" to formatCredit(used))
+                    add("状态" to creditStatusLabel(pack.status))
+                    creditExpiryLabel(pack.expireAt)?.let { add("到期" to it) }
+                },
+                progress = if (pack.total > 0) (pack.left / pack.total).toFloat().coerceIn(0f, 1f) else null
             )
         })
         CloudTool.Badges -> {

@@ -24,6 +24,9 @@ import java.io.File
 internal object ApkInstaller {
     const val ACTION_INSTALL_RESULT = "com.wearbuddy.nxym.action.INSTALL_RESULT"
     private const val REMOTE_APK = "/data/local/tmp/wearbuddy-update.apk"
+    /** 生成 shell 脚本时用的美元符，避免 Kotlin 模板插值。 */
+    private const val SH = "\u0024"
+    private const val DISABLED_MARK = "WB_DISABLED:"
 
     /** 安装包预检结论。[error] 为空表示可以安装。 */
     data class Check(val error: String? = null) {
@@ -167,19 +170,64 @@ internal object ApkInstaller {
     private fun installOverAdb(host: String, port: Int, key: java.security.KeyPair): Silent = try {
         AdbSession(host, port, key).use { session ->
             session.connect(60_000)
-            val output = session.shell(
-                "pm install -r -d -t $REMOTE_APK; echo EXIT:\$?; rm -f $REMOTE_APK",
-                240_000
-            )
-            when (val code = parseExitCode(output)) {
-                0 -> Silent(true, "已通过 HarmonyOS ADB 完成安装")
+            val output = session.shell(HARMONY_INSTALL, 240_000)
+            val code = parseExitCode(output)
+            // 部分 ROM 的 pm 失败时仍返回 0，只能看输出里的 Failure/Error。
+            if (output.contains("Failure [") || output.contains("Error: ")) {
+                return@use Silent(false, explain(output, code ?: -1))
+            }
+            when (code) {
+                0 -> Silent(
+                    true,
+                    if (output.contains(DISABLED_MARK)) "已通过 HarmonyOS ADB 完成安装（临时关闭了安装校验）"
+                    else "已通过 HarmonyOS ADB 完成安装"
+                )
                 // 更新自身时进程被杀，adbd 不会回显退出码。
                 null -> Silent(true, "安装已开始，应用即将重启")
                 else -> Silent(false, explain(output, code))
             }
         }
     } catch (e: Exception) {
+        // 会话中途断开（超时、息屏断网）时脚本可能停在「已冻结」那一步，补一次解冻。
+        restoreInstaller(host, port, key)
         Silent(false, adbError(e))
+    }
+
+    /**
+     * 华为手表的第三方安装限制来自自带「应用安装器」（`com.android.packageinstaller`）的校验，
+     * 不是系统权限。WearOS 工具箱的华为专属模式就是临时冻掉它再装，装完解冻。
+     *
+     * 整段脚本放在同一次 shell 会话里执行，保证 `pm install` 失败或返回非 0 时也会走到解冻；
+     * 原本就被用户冻结的安装器（`pm list packages -d` 能查到）不会被我们误启用。
+     */
+    private val HARMONY_INSTALL: String get() = harmonyInstallScript()
+
+    internal fun harmonyInstallScript(remote: String = REMOTE_APK): String = listOf(
+        "i=com.android.packageinstaller",
+        "pm list packages 2>/dev/null | grep -qFw \"${SH}i\" || i=com.huawei.android.packageinstaller",
+        "pm list packages 2>/dev/null | grep -qFw \"${SH}i\" || i=com.huawei.packageinstaller",
+        "pm list packages 2>/dev/null | grep -qFw \"${SH}i\" || i=",
+        "d=0",
+        "[ -n \"${SH}i\" ] && pm list packages -d 2>/dev/null | grep -qFw \"${SH}i\" && d=1",
+        "[ -n \"${SH}i\" ] && [ \"${SH}d\" = 0 ] && pm disable-user --user 0 \"${SH}i\" >/dev/null 2>&1 " +
+            "&& echo $DISABLED_MARK",
+        "pm install -r -d -t $remote",
+        "echo EXIT:${SH}?",
+        "[ -n \"${SH}i\" ] && [ \"${SH}d\" = 0 ] && pm enable \"${SH}i\" >/dev/null 2>&1",
+        "rm -f $remote"
+    ).joinToString("; ")
+
+    /** 断线后的补偿解冻：两条命令都试一遍，失败不影响主流程。 */
+    private fun restoreInstaller(host: String, port: Int, key: java.security.KeyPair) {
+        runCatching {
+            AdbSession(host, port, key).use { session ->
+                session.connect(20_000)
+                session.shell(
+                    "pm enable com.android.packageinstaller; pm enable com.huawei.android.packageinstaller",
+                    30_000
+                )
+            }
+        }
     }
 
     /**
@@ -254,7 +302,10 @@ internal object ApkInstaller {
             output.contains("INSTALL_FAILED_VERSION_DOWNGRADE") -> "安装包版本低于已安装版本"
             output.contains("INSTALL_FAILED_INSUFFICIENT_STORAGE") -> "手表存储空间不足，清理后重试"
             output.contains("INSTALL_FAILED_INVALID_APK") || output.contains("INSTALL_PARSE_FAILED") -> "安装包损坏，请重新下载"
-            output.contains("INSTALL_FAILED_USER_RESTRICTED") -> "系统限制了安装，请在开发者选项里允许通过 USB 安装"
+            output.contains("INSTALL_FAILED_USER_RESTRICTED") ||
+                output.contains("is not allowed", ignoreCase = true) ||
+                output.contains("INSTALL_FAILED_HUAWEI", ignoreCase = true) ->
+                "系统限制了安装：华为手表请用 HarmonyOS 模式（会临时关闭安装校验）"
             output.contains("INSTALL_FAILED_ABORTED") -> "安装被取消"
             raw.isNotBlank() -> "安装失败：${raw.take(80)}"
             else -> "安装失败（代码 $code）"

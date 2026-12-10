@@ -176,6 +176,7 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                 item {
                     PointsCard(
                         state = state,
+                        onClick = actions::openCredits,
                         transformation = SurfaceTransformation(transformation),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -505,6 +506,12 @@ private fun InstallModeDialog(
                         color = if (adbState == "fail") MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "安装时会临时冻结「应用安装器」，装完自动恢复",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -667,12 +674,19 @@ private fun PlanCard(
 @Composable
 private fun PointsCard(
     state: UiState,
+    onClick: () -> Unit,
     transformation: SurfaceTransformation?,
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
     val usage = state.usage
-    SectionCard(title = s.pointsTitle, modifier = modifier, transformation = transformation, shape = RoundedCornerShape(16.dp)) {
+    SectionCard(
+        title = s.pointsTitle,
+        modifier = modifier,
+        transformation = transformation,
+        shape = RoundedCornerShape(16.dp),
+        onClick = onClick
+    ) {
         when {
             usage != null -> {
                 Row(verticalAlignment = Alignment.Bottom) {

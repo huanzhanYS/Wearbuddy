@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.*
 import com.wearbuddy.nxym.BuildConfig
 import com.wearbuddy.nxym.data.ApkInstaller
+import com.wearbuddy.nxym.data.AppUpdates
 import com.wearbuddy.nxym.data.InstallMode
 import com.wearbuddy.nxym.data.InstallPreferences
 import com.wearbuddy.nxym.vm.UpdateState
@@ -121,7 +122,7 @@ internal fun UpdatePrompt(
                     when {
                         state.updatedTo != null -> "已更新到 ${state.updatedTo}"
                         state.installing -> state.installNote ?: "正在安装，请稍候…"
-                        state.release != null -> state.release!!.notes
+                        state.release != null -> AppUpdates.notesForDialog(state.release!!.notes)
                         state.checking -> "正在连接更新源…"
                         state.error == null -> "已经是最新版本"
                         else -> "请检查网络后重试"

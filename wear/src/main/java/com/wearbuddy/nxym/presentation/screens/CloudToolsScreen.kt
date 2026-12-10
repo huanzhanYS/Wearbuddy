@@ -7,8 +7,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -36,7 +40,9 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.material3.LinearProgressIndicator
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
@@ -245,9 +251,52 @@ internal fun CloudToolScreen(
                 }
             }
         } else {
-            val details = listOf(selected.summary, selected.description).filter(String::isNotBlank)
-            items(details) { text ->
+            // 有结构化字段时不再重复 summary（它已经在卡片里逐行展开）。
+            val texts = if (selected.details.isEmpty()) {
+                listOf(selected.summary, selected.description)
+            } else {
+                listOf(selected.description)
+            }.filter(String::isNotBlank)
+            items(texts) { text ->
                 Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 10.dp))
+            }
+            if (selected.details.isNotEmpty()) item {
+                Card(
+                    onClick = {},
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        selected.progress?.let { value ->
+                            LinearProgressIndicator(
+                                progress = { value },
+                                modifier = Modifier.fillMaxWidth(),
+                                strokeWidth = 6.dp
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        selected.details.forEach { (label, value) ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 1.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    value,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
             }
             items(selected.commands, key = { it.name }) { command ->
                 FilledTonalButton(

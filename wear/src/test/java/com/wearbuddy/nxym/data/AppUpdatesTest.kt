@@ -56,6 +56,30 @@ class AppUpdatesTest {
         } finally { server.stop(0); dir.listFiles()?.forEach { it.delete() }; dir.delete() }
     }
 
+    @Test fun dialogNotesDropInheritedSection() {
+        val notes = """
+            本版调整了安装流程。
+            ## 继承（来自原版，未作改动）
+            - 会话列表
+            - 工作区浏览
+            ## 更新（本版自行修改）
+            - 华为手表自动冻结安装器
+            - 积分明细
+        """.trimIndent()
+        val shown = AppUpdates.notesForDialog(notes)
+        assertFalse(shown.contains("继承"))
+        assertFalse(shown.contains("会话列表"))
+        assertTrue(shown.contains("华为手表自动冻结安装器"))
+        assertTrue(shown.contains("积分明细"))
+        // 只有「继承」一节时退回全文，避免弹窗空白。
+        val only = "## 继承（来自原版，未作改动）\n- 会话列表"
+        assertEquals(only, AppUpdates.notesForDialog(only))
+        // 英文标题同样过滤。
+        assertFalse(AppUpdates.notesForDialog("## Inherited from upstream\n- x\n## Updated\n- y").contains("Inherited"))
+        // 没有分节标题的旧说明原样返回。
+        assertEquals("修复连接", AppUpdates.notesForDialog("修复连接"))
+    }
+
     @Test fun fourPartVersionsAreSupported() {
         // 本项目使用 主.次.修订.构建 四段版本号，旧的三段版本仍要能正确比较。
         assertTrue(AppUpdates.isNewer("v1.0.0.1", "1.0.0"))

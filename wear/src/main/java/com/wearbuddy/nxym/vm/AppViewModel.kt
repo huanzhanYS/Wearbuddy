@@ -93,6 +93,7 @@ sealed interface Overlay {
     data object Sessions : Overlay
     data object Agents : Overlay
     data object Checkin : Overlay
+    data object Credits : Overlay
     data object GrowthPlan : Overlay
     data object CloudTools : Overlay
     data object Workspace : Overlay
@@ -1100,6 +1101,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openCheckin() {
         _ui.update { it.copy(overlay = Overlay.Checkin) }
         loadCheckin()
+    }
+
+    /** 积分明细：从设置页积分卡进入，进页面即刷新一次用量。 */
+    fun openCredits() {
+        _ui.update { it.copy(overlay = Overlay.Credits) }
+        loadUsage()
     }
 
     fun openGrowthPlan() = _ui.update { it.copy(overlay = Overlay.GrowthPlan) }

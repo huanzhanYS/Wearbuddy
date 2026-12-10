@@ -44,6 +44,22 @@ internal object AppUpdates {
         check(size in 1..100L*1024*1024) { "更新包大小异常" }
         return AppRelease(tag.removePrefix("v"), root.optString("body").ifBlank { "此版本未提供更新说明" }, url, size, digest)
     }
+    /**
+     * 弹窗里只展示「更新」小节。每版说明都带一节「继承（来自原版，未作改动）」，
+     * 逐版重复贴出来没有信息量；这里整节剥掉，剥完为空则退回全文。
+     */
+    fun notesForDialog(notes: String): String {
+        val kept = ArrayList<String>()
+        var skip = false
+        for (line in notes.lineSequence()) {
+            if (line.startsWith("## ")) {
+                skip = line.contains("继承") || line.contains("Inherited", ignoreCase = true)
+            }
+            if (!skip) kept.add(line)
+        }
+        return kept.joinToString("\n").trim().ifBlank { notes.trim() }
+    }
+
     fun latest(current: String): AppRelease? {
         val conn = connection("https://api.github.com/repos/${BuildConfig.UPDATE_REPOSITORY}/releases/latest")
         conn.setRequestProperty("Accept", "application/vnd.github+json")

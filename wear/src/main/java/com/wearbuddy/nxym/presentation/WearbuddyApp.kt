@@ -211,6 +211,8 @@ private fun OverlayScreen(overlay: Overlay, active: Boolean, onSwipedAway: () ->
 
             Overlay.Checkin -> CheckinScreen(viewModel, edgeModifier)
 
+            Overlay.Credits -> com.wearbuddy.nxym.presentation.screens.CreditsScreen(viewModel, edgeModifier)
+
             Overlay.GrowthPlan -> GrowthPlanScreen(viewModel, edgeModifier)
 
             Overlay.CloudTools -> CloudToolsScreen(viewModel, edgeModifier)

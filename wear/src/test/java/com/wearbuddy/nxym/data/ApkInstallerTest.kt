@@ -40,6 +40,30 @@ class ApkInstallerTest {
         assertEquals(InstallMode.AUTO, InstallMode.of(""))
         assertEquals(InstallMode.AUTO, InstallMode.of("unknown"))
         assertEquals(InstallMode.SILENT, InstallMode.of("silent"))
+        assertEquals(InstallMode.HARMONY, InstallMode.of("harmony"))
         assertEquals(InstallMode.SYSTEM, InstallMode.of("system"))
+    }
+
+    @Test fun harmonyScriptFreezesInstallerBeforeInstallingAndRestoresAfter() {
+        val script = ApkInstaller.harmonyInstallScript("/data/local/tmp/x.apk")
+        val disable = script.indexOf("pm disable-user --user 0")
+        val install = script.indexOf("pm install -r -d -t /data/local/tmp/x.apk")
+        val enable = script.indexOf("pm enable")
+        assertTrue("要先冻结安装器", disable in 0 until install)
+        assertTrue("安装后必须解冻", enable > install)
+        // 解冻要跟着安装走，而不是跟成功与否走：脚本里不能有 "&& pm enable"
+        assertTrue(script.contains("echo EXIT:"))
+        // 原本被用户冻结的安装器不能被我们顺手解冻
+        assertTrue(script.contains("pm list packages -d"))
+        assertTrue(script.contains("[ \"\$d\" = 0 ]"))
+        // 临时包要清理
+        assertTrue(script.trimEnd().endsWith("rm -f /data/local/tmp/x.apk"))
+    }
+
+    @Test fun harmonyFailuresAreExplained() {
+        val text = ApkInstaller.explain("Error: Installation of this package is not allowed", 1)
+        assertTrue(text.contains("HarmonyOS"))
+        val failure = ApkInstaller.explain("Failure [INSTALL_FAILED_HUAWEI_VERIFY_FAILED]", 1)
+        assertTrue(failure.contains("HarmonyOS"))
     }
 }
