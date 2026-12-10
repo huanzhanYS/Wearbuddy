@@ -30,6 +30,7 @@ import com.wearbuddy.nxym.data.RemoteAgent
 import com.wearbuddy.nxym.data.RemoteModel
 import com.wearbuddy.nxym.data.SandboxEntry
 import com.wearbuddy.nxym.data.SessionExpiredException
+import com.wearbuddy.nxym.data.ApkInstaller
 import com.wearbuddy.nxym.data.ChatHistoryCache
 import com.wearbuddy.nxym.data.InstallMode
 import com.wearbuddy.nxym.data.InstallPreferences
@@ -165,10 +166,15 @@ data class UiState(
     val fontScale: String = CloudSettings.FONT_STANDARD,
     val ttsEnabled: Boolean = false,
     val hapticsEnabled: Boolean = true,
-    /** 应用内安装方式：auto / silent / system。 */
+    /** 应用内安装方式：auto / silent / harmony / system。 */
     val installMode: String = InstallMode.AUTO.key,
     /** Shizuku 状态：absent / stopped / denied / ready。 */
     val shizukuState: String = "absent",
+    /** HarmonyOS 模式的 adbd 地址（默认本机 5555）。 */
+    val adbHost: String = "127.0.0.1",
+    val adbPort: Int = 5555,
+    /** ADB 试连状态：unknown / testing / ok / fail。 */
+    val adbState: String = "unknown",
     // 登录表单
     val login: LoginForm = LoginForm()
 ) {
@@ -207,6 +213,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             hapticsEnabled = settings.hapticsEnabled,
             installMode = installPrefs.mode.key,
             shizukuState = ShizukuAccess.state(app).name.lowercase(),
+            adbHost = installPrefs.adbHost,
+            adbPort = installPrefs.adbPort,
             projects = projectStore.load()
         )
     )
@@ -1035,6 +1043,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun requestShizukuPermission() {
         ShizukuAccess.requestPermission { refreshShizukuState() }
+    }
+
+    /** HarmonyOS 模式：试连本机 adbd，结果直接显示在安装方式对话框里。 */
+    fun testAdbConnection() {
+        if (_ui.value.adbState == "testing") return
+        val host = installPrefs.adbHost
+        val port = installPrefs.adbPort
+        _ui.update { it.copy(adbState = "testing") }
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                ApkInstaller.testAdb(getApplication(), host, port) != null
+            }
+            _ui.update { it.copy(adbState = if (ok) "ok" else "fail") }
+        }
     }
 
     // ---------- 导航 / 生命周期 ----------

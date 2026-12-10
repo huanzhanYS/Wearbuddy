@@ -7,10 +7,11 @@ import android.content.Context
  *
  * - [AUTO]：Shizuku 可用就走静默安装，不可用自动退回系统安装器；
  * - [SILENT]：只用 Shizuku 静默安装，不可用时给出明确提示，不弹系统安装器；
+ * - [HARMONY]：HarmonyOS 手表模式，自连本机 adbd（无线调试）执行 pm install；
  * - [SYSTEM]：始终交给系统安装器（会弹出确认界面）。
  */
 internal enum class InstallMode(val key: String) {
-    AUTO("auto"), SILENT("silent"), SYSTEM("system");
+    AUTO("auto"), SILENT("silent"), HARMONY("harmony"), SYSTEM("system");
 
     companion object {
         fun of(value: String?): InstallMode = entries.firstOrNull { it.key == value } ?: AUTO
@@ -33,6 +34,15 @@ internal class InstallPreferences(context: Context) {
     var relaunchAfterInstall: Boolean
         get() = prefs.getBoolean(KEY_RELAUNCH, true)
         set(value) = prefs.edit().putBoolean(KEY_RELAUNCH, value).apply()
+
+    /** HarmonyOS 模式下的 adbd 地址与端口（无线调试默认 5555）。 */
+    var adbHost: String
+        get() = prefs.getString(KEY_ADB_HOST, "127.0.0.1").orEmpty()
+        set(value) = prefs.edit().putString(KEY_ADB_HOST, value.trim()).apply()
+
+    var adbPort: Int
+        get() = prefs.getInt(KEY_ADB_PORT, 5555)
+        set(value) = prefs.edit().putInt(KEY_ADB_PORT, value.coerceIn(1, 65535)).apply()
 
     /** 正在安装的目标版本号；下次启动时用它判断"装完了没有"。 */
     var pendingVersion: String
@@ -78,6 +88,8 @@ internal class InstallPreferences(context: Context) {
         const val STATUS_NONE = Int.MIN_VALUE
         private const val KEY_MODE = "install_mode"
         private const val KEY_RELAUNCH = "install_relaunch"
+        private const val KEY_ADB_HOST = "install_adb_host"
+        private const val KEY_ADB_PORT = "install_adb_port"
         private const val KEY_PENDING_VERSION = "install_pending_version"
         private const val KEY_PENDING_AT = "install_pending_at"
         private const val KEY_LAST_STATUS = "install_last_status"

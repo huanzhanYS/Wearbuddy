@@ -383,11 +383,15 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
         "install" -> InstallModeDialog(
             current = state.installMode,
             shizukuState = state.shizukuState,
+            adbHost = state.adbHost,
+            adbPort = state.adbPort,
+            adbState = state.adbState,
             onPick = {
                 actions.setInstallMode(it)
                 dialog = null
             },
             onGrant = actions::requestShizukuPermission,
+            onTestAdb = actions::testAdbConnection,
             onDismiss = { dialog = null }
         )
     }
@@ -400,6 +404,7 @@ private fun installModeName(mode: String): String {
     val s = LocalStrings.current
     return when (mode) {
         InstallMode.SILENT.key -> s.installSilent
+        InstallMode.HARMONY.key -> s.installHarmony
         InstallMode.SYSTEM.key -> s.installSystem
         else -> s.installAuto
     }
@@ -424,8 +429,12 @@ private fun shizukuStateName(state: String): String {
 private fun InstallModeDialog(
     current: String,
     shizukuState: String,
+    adbHost: String,
+    adbPort: Int,
+    adbState: String,
     onPick: (String) -> Unit,
     onGrant: () -> Unit,
+    onTestAdb: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val s = LocalStrings.current
@@ -438,6 +447,7 @@ private fun InstallModeDialog(
                 listOf(
                     s.installAuto to InstallMode.AUTO.key,
                     s.installSilent to InstallMode.SILENT.key,
+                    s.installHarmony to InstallMode.HARMONY.key,
                     s.installSystem to InstallMode.SYSTEM.key
                 ),
                 key = { it.second }
@@ -465,6 +475,36 @@ private fun InstallModeDialog(
                             Text(s.shizukuGrant, maxLines = 1)
                         }
                     }
+                }
+            }
+            if (current == InstallMode.HARMONY.key) item {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${s.adbLabel} $adbHost:$adbPort",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(
+                            onClick = onTestAdb,
+                            enabled = adbState != "testing",
+                            modifier = Modifier.height(40.dp)
+                        ) {
+                            Text(if (adbState == "testing") s.adbTesting else s.adbTest, maxLines = 1)
+                        }
+                    }
+                    Text(
+                        when (adbState) {
+                            "ok" -> s.adbOk
+                            "fail" -> "${s.adbFail}（${s.adbHint}）"
+                            "testing" -> s.adbTesting
+                            else -> s.adbHint
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (adbState == "fail") MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

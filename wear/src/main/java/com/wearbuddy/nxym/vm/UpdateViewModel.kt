@@ -128,6 +128,24 @@ class UpdateViewModel(app: Application): AndroidViewModel(app) {
                 }
                 val mode = prefs.mode
                 val silentReady = ApkInstaller.canInstallSilently()
+                if (mode == InstallMode.HARMONY) {
+                    mutable.update {
+                        it.copy(installChannel = "harmony", installNote = "正在通过 HarmonyOS ADB 安装…")
+                    }
+                    mutable.value.release?.version?.let(prefs::markPending)
+                    val result = withContext(Dispatchers.IO) {
+                        ApkInstaller.harmonyInstall(app, file, prefs.adbHost, prefs.adbPort)
+                    }
+                    mutable.update {
+                        it.copy(
+                            installing = false,
+                            installChannel = "harmony",
+                            installNote = if (result.ok) result.message else null,
+                            error = if (result.ok) null else result.message
+                        )
+                    }
+                    return@launch
+                }
                 if (mode == InstallMode.SILENT && !silentReady) {
                     mutable.update {
                         it.copy(installing = false, error = "没有可用的 Shizuku，请先在设置里授权，或把安装方式改成「自动」")

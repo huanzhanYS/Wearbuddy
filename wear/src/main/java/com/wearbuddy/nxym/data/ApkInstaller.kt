@@ -133,6 +133,97 @@ internal object ApkInstaller {
         android.app.PendingIntent.FLAG_UPDATE_CURRENT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) android.app.PendingIntent.FLAG_MUTABLE else 0
 
+    /**
+     * HarmonyOS 模式：自连本机 adbd（设置 → 开发者选项 → 无线调试，默认 5555），
+     * 把包推到 /data/local/tmp 后执行 `pm install`，全程不需要电脑。
+     *
+     * 与 WearOS 工具箱的做法一致；首次连接会触发手表上的「允许 USB 调试」弹窗。
+     */
+    fun harmonyInstall(context: Context, apk: File, host: String, port: Int): Silent {
+        val key = runCatching { AdbKeys.loadOrCreate(context) }
+            .getOrElse { return Silent(false, "无法生成 ADB 密钥：${it.message?.take(40)}") }
+        var lastError: Throwable? = null
+        for (candidate in adbCandidates(host)) {
+            try {
+                // 先单独一条连接推包，避免推流和安装命令共用会话时状态串扰。
+                AdbSession(candidate, port, key).use { session ->
+                    session.connect()
+                    if (!session.push(apk, REMOTE_APK)) {
+                        return Silent(false, "安装包推送失败，请检查手表存储空间")
+                    }
+                }
+            } catch (e: java.net.ConnectException) {
+                // 有些 ROM 的 adbd 只监听 WLAN 地址，换下一个候选地址。
+                lastError = e
+                continue
+            } catch (e: Exception) {
+                return Silent(false, adbError(e))
+            }
+            return installOverAdb(candidate, port, key)
+        }
+        return Silent(false, adbError(lastError ?: java.io.IOException("没有可用的 ADB 地址")))
+    }
+
+    private fun installOverAdb(host: String, port: Int, key: java.security.KeyPair): Silent = try {
+        AdbSession(host, port, key).use { session ->
+            session.connect(60_000)
+            val output = session.shell(
+                "pm install -r -d -t $REMOTE_APK; echo EXIT:\$?; rm -f $REMOTE_APK",
+                240_000
+            )
+            when (val code = parseExitCode(output)) {
+                0 -> Silent(true, "已通过 HarmonyOS ADB 完成安装")
+                // 更新自身时进程被杀，adbd 不会回显退出码。
+                null -> Silent(true, "安装已开始，应用即将重启")
+                else -> Silent(false, explain(output, code))
+            }
+        }
+    } catch (e: Exception) {
+        Silent(false, adbError(e))
+    }
+
+    /**
+     * 默认先试 loopback，再试 WLAN 地址：有的手表 adbd 只绑定 wlan0，
+     * 手表上又不好手输 IP，自动探测能省掉这一步。
+     */
+    private fun adbCandidates(host: String): List<String> {
+        if (host.isNotBlank() && host != "127.0.0.1") return listOf(host)
+        val result = mutableListOf("127.0.0.1")
+        runCatching {
+            val interfaces = java.net.NetworkInterface.getNetworkInterfaces()
+            while (interfaces.hasMoreElements()) {
+                val nic = interfaces.nextElement()
+                if (!nic.isUp || nic.isLoopback) continue
+                val addresses = nic.inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val address = addresses.nextElement()
+                    if (address is java.net.Inet4Address && !address.isLoopbackAddress && !address.isLinkLocalAddress) {
+                        address.hostAddress?.let { if (it !in result) result.add(it) }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    /** 试连一次 adbd 并执行 echo，成功返回输出，失败返回 null。设置页用来测通道。 */
+    fun testAdb(context: Context, host: String, port: Int, timeoutMs: Int = 60_000): String? = runCatching {
+        val key = AdbKeys.loadOrCreate(context)
+        AdbSession(host, port, key).use { session ->
+            session.connect(timeoutMs)
+            session.shell("echo wearbuddy-ok", 15_000)
+        }
+    }.getOrNull()?.takeIf { it.contains("wearbuddy-ok") }
+
+    private fun adbError(error: Throwable): String = when (error) {
+        is java.net.ConnectException ->
+            "连不上本机 ADB：请打开 设置 → 开发者选项 → 无线调试（默认端口 5555）"
+        is java.net.SocketTimeoutException ->
+            "等待 ADB 授权超时：请在手表弹窗点「允许」后重试"
+        is java.net.UnknownHostException -> "ADB 地址无效，请在设置里检查"
+        else -> "HarmonyOS 安装失败：${(error.message ?: error.javaClass.simpleName).take(60)}"
+    }
+
     /** 交给系统安装器界面，用户确认后安装。 */
     fun launchInstaller(context: Context, apk: File): Boolean = runCatching {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", apk)

@@ -108,6 +108,13 @@ interface LocalizedStrings {
     val installAuto: String
     val installSilent: String
     val installSystem: String
+    val installHarmony: String
+    val adbLabel: String
+    val adbTest: String
+    val adbTesting: String
+    val adbOk: String
+    val adbFail: String
+    val adbHint: String
     val shizukuLabel: String
     val shizukuAbsent: String
     val shizukuStopped: String
@@ -283,6 +290,13 @@ private object ZhStrings : LocalizedStrings {
     override val installAuto = "自动（优先 Shizuku）"
     override val installSilent = "Shizuku 静默安装"
     override val installSystem = "系统安装器（需确认）"
+    override val installHarmony = "HarmonyOS（ADB）"
+    override val adbLabel = "ADB 地址"
+    override val adbTest = "测试连接"
+    override val adbTesting = "连接中…"
+    override val adbOk = "已连接"
+    override val adbFail = "未连接"
+    override val adbHint = "设置 → 开发者选项 → 无线调试"
     override val shizukuLabel = "Shizuku 状态"
     override val shizukuAbsent = "未安装"
     override val shizukuStopped = "未运行"
@@ -456,6 +470,13 @@ private object EnStrings : LocalizedStrings {
     override val installAuto = "Auto (Shizuku first)"
     override val installSilent = "Shizuku silent"
     override val installSystem = "System installer"
+    override val installHarmony = "HarmonyOS (ADB)"
+    override val adbLabel = "ADB address"
+    override val adbTest = "Test"
+    override val adbTesting = "Connecting…"
+    override val adbOk = "Connected"
+    override val adbFail = "Not connected"
+    override val adbHint = "Settings → Developer options → Wireless debugging"
     override val shizukuLabel = "Shizuku"
     override val shizukuAbsent = "Not installed"
     override val shizukuStopped = "Not running"

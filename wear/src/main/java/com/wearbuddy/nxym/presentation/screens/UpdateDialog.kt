@@ -74,10 +74,17 @@ fun UpdateDialog(model: UpdateViewModel) {
 
 /** 预判本次会用哪条通道，安装前就告诉用户会不会弹系统确认框。 */
 private fun installChannelLabel(state: UpdateState, prefs: InstallPreferences): String? {
-    state.installChannel?.let { return if (it == "shizuku") "Shizuku 静默安装" else "系统安装器" }
+    state.installChannel?.let {
+        return when (it) {
+            "shizuku" -> "Shizuku 静默安装"
+            "harmony" -> "HarmonyOS ADB"
+            else -> "系统安装器"
+        }
+    }
     if (state.file == null) return null
     return when {
         prefs.mode == InstallMode.SYSTEM -> "系统安装器"
+        prefs.mode == InstallMode.HARMONY -> "HarmonyOS ADB"
         ApkInstaller.canInstallSilently() -> "Shizuku 静默安装"
         prefs.mode == InstallMode.SILENT -> "需要 Shizuku 授权"
         else -> "系统安装器"
