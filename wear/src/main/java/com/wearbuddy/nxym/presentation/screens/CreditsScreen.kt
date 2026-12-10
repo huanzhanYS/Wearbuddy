@@ -20,7 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
-import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.LinearProgressIndicator
@@ -37,6 +37,7 @@ import com.wearbuddy.nxym.data.UsageSnapshot
 import com.wearbuddy.nxym.data.creditExpiryLabel
 import com.wearbuddy.nxym.data.creditStatusLabel
 import com.wearbuddy.nxym.data.formatCredit
+import com.wearbuddy.nxym.data.usagePackKey
 import com.wearbuddy.nxym.presentation.EmptyHint
 import com.wearbuddy.nxym.presentation.LocalStrings
 import com.wearbuddy.nxym.presentation.SectionCard
@@ -93,7 +94,8 @@ fun CreditsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                 }
             }
 
-            items(usage?.packs.orEmpty(), key = { it.name + it.total }) { pack ->
+            // key 必须唯一：服务端同一订阅下的多个包同名同额度，只按名字会撞 key 直接闪退
+            itemsIndexed(usage?.packs.orEmpty(), key = { index, pack -> usagePackKey(index, pack) }) { _, pack ->
                 PackCard(
                     pack = pack,
                     english = english,

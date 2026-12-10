@@ -20,6 +20,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.wearbuddy.nxym.data.CrashLog.install(this)
         val viewModel = ViewModelProvider(this)[AppViewModel::class.java]
         if (savedInstanceState == null) handleNotification(intent)
         setContent {

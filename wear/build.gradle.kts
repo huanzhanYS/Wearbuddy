@@ -27,8 +27,8 @@ android {
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 27
-        versionName = "1.0.0.9"
+        versionCode = 28
+        versionName = "1.0.0.10"
     }
 
     // Release 专用签名：手表侧载与覆盖升级需要固定签名

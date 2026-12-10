@@ -21,6 +21,13 @@ data class UsageSnapshot(
     val used: Double get() = (total - left).coerceAtLeast(0.0)
 }
 
+/**
+ * 积分包在列表里的 key：同一个订阅的多个资源包经常同名同额度，
+ * 只用 name + total（或只用 name）会撞 key，LazyColumn 会直接抛异常闪退，
+ * 所以必须带上序号。
+ */
+fun usagePackKey(index: Int, pack: UsagePack): String = "pack:$index:${pack.name}:${pack.total}"
+
 /** 积分显示：整数不带小数点。 */
 fun formatCredit(value: Double): String =
     if (value % 1.0 == 0.0) value.toLong().toString()

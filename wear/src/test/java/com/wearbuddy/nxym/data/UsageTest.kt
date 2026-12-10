@@ -23,6 +23,18 @@ class UsageTest {
         assertEquals("0", formatCredit(0.0))
     }
 
+    @Test fun listKeysStayUniqueForIdenticalPacks() {
+        // 同一个订阅下的月度包经常同名同额度，key 撞了会让积分页直接闪退
+        val same = UsagePack(name = "专业版", total = 1_000_000.0, left = 120.0)
+        val packs = List(5) { same }
+        val keys = packs.mapIndexed { index, pack -> usagePackKey(index, pack) }
+        assertEquals(keys.size, keys.toSet().size)
+        assertEquals(5, keys.toSet().size)
+
+        val other = UsagePack(name = "专业版", total = 2_000_000.0, left = 0.0)
+        assertEquals(false, usagePackKey(0, same) == usagePackKey(0, other))
+    }
+
     @Test fun expiryShowsRemainingDays() {
         assertNull(creditExpiryLabel(null))
         assertNull(creditExpiryLabel("   "))
