@@ -85,6 +85,8 @@ fun WearbuddyApp(viewModel: AppViewModel, updateModel: com.wearbuddy.nxym.vm.Upd
     val fontScale by rememberStateOf(ui) { it.fontScale }
     val hapticsEnabled by rememberStateOf(ui) { it.hapticsEnabled }
     val toast by rememberStateOf(ui) { it.toast }
+    val loginAlert by rememberStateOf(ui) { it.loginAlert }
+    val loginExpiresAt by rememberStateOf(ui) { it.loginExpiresAt }
 
     CompositionLocalProvider(
         LocalStrings provides stringsOf(language),
@@ -150,6 +152,31 @@ fun WearbuddyApp(viewModel: AppViewModel, updateModel: com.wearbuddy.nxym.vm.Upd
                     }
                 }
 
+                // 登录时效提醒优先：提醒还在时不检查更新，关掉后再补一次，
+                // 这样两个弹窗不会互相盖住，顺序也符合「先提醒、再更新」。
+                var hadLoginAlert by remember { mutableStateOf(false) }
+                // 点「去登录」时别再弹更新，用户正要去处理登录。
+                var skipUpdateCheck by remember { mutableStateOf(false) }
+                LaunchedEffect(loginAlert) {
+                    if (loginAlert != null) {
+                        hadLoginAlert = true
+                    } else if (hadLoginAlert) {
+                        hadLoginAlert = false
+                        if (skipUpdateCheck) skipUpdateCheck = false else updateModel?.check()
+                    }
+                }
+                loginAlert?.let { level ->
+                    com.wearbuddy.nxym.presentation.screens.LoginExpiryDialog(
+                        level = level,
+                        expiresAt = loginExpiresAt,
+                        onDismiss = viewModel::dismissLoginAlert,
+                        onLogin = {
+                            skipUpdateCheck = true
+                            viewModel.dismissLoginAlert()
+                            viewModel.openAccounts()
+                        }
+                    )
+                }
                 if (updateModel != null) com.wearbuddy.nxym.presentation.screens.UpdateDialog(updateModel)
                 androidx.wear.compose.material3.AlertDialog(
                     visible = toast != null,

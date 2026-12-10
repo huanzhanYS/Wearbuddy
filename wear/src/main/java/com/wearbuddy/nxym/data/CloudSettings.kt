@@ -48,6 +48,14 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
         private set(value) = prefs.edit().putLong(KEY_LOGIN_EXPIRES_AT, value).apply()
 
     /**
+     * 已提醒过的登录时效档位，格式 `等级:截止时间`。
+     * 同一份凭据只在跨到更紧急的一档时再提醒，避免每次开屏都弹。
+     */
+    var expiryNotice: String
+        get() = prefs.getString(KEY_EXPIRY_NOTICE, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_EXPIRY_NOTICE, value).apply()
+
+    /**
      * 界面展示用的有效期。旧版本登录的账号没有记录过时间，
      * 首次读取时按当前时间补一份（升级后重新开始计时），避免显示 0 或负数。
      */
@@ -137,6 +145,7 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
             .putString(KEY_ACCOUNT, account.trim())
             .putLong(KEY_LOGIN_AT, now)
             .putLong(KEY_LOGIN_EXPIRES_AT, expires)
+            .remove(KEY_EXPIRY_NOTICE)
             .apply()
         if (nickname.isNotBlank()) this.nickname = nickname
     }
@@ -149,6 +158,7 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
             .putString(KEY_NICKNAME, "")
             .remove(KEY_LOGIN_AT)
             .remove(KEY_LOGIN_EXPIRES_AT)
+            .remove(KEY_EXPIRY_NOTICE)
             .apply()
     }
 
@@ -192,6 +202,7 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
 
         const val KEY_LOGIN_AT = "login_at"
         const val KEY_LOGIN_EXPIRES_AT = "login_expires_at"
+        const val KEY_EXPIRY_NOTICE = "login_expiry_notice"
 
         const val THEME_BLUE = "blue"
         const val THEME_GREEN = "green"

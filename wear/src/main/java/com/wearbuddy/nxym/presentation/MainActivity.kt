@@ -50,8 +50,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        ViewModelProvider(this)[com.wearbuddy.nxym.vm.UpdateViewModel::class.java].check()
-        ViewModelProvider(this)[AppViewModel::class.java].setForeground(true)
+        val app = ViewModelProvider(this)[AppViewModel::class.java]
+        // 先更新前台状态，内部会顺带判定登录时效要不要弹提醒。
+        app.setForeground(true)
+        // 有登录时效提醒时先不检查更新，等提醒关掉后再检查（见 WearbuddyApp）。
+        if (app.ui.value.loginAlert == null) {
+            ViewModelProvider(this)[com.wearbuddy.nxym.vm.UpdateViewModel::class.java].check()
+        }
     }
 
     override fun onStop() {

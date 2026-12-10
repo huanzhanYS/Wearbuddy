@@ -46,6 +46,47 @@ class SessionValidityTest {
     }
 
     @Test
+    fun `expiry levels step down at 3 days, 1 day and 12 hours`() {
+        val now = 10 * day
+        assertEquals(SessionValidity.ExpiryLevel.NONE, SessionValidity.level(now + 4 * day, now))
+        assertEquals(SessionValidity.ExpiryLevel.THREE_DAYS, SessionValidity.level(now + 3 * day, now))
+        assertEquals(SessionValidity.ExpiryLevel.THREE_DAYS, SessionValidity.level(now + 2 * day, now))
+        assertEquals(SessionValidity.ExpiryLevel.ONE_DAY, SessionValidity.level(now + day, now))
+        assertEquals(SessionValidity.ExpiryLevel.ONE_DAY, SessionValidity.level(now + 20 * hour, now))
+        assertEquals(SessionValidity.ExpiryLevel.TWELVE_HOURS, SessionValidity.level(now + 12 * hour, now))
+        assertEquals(SessionValidity.ExpiryLevel.TWELVE_HOURS, SessionValidity.level(now + hour, now))
+        // 已过期按最高一档提醒
+        assertEquals(SessionValidity.ExpiryLevel.TWELVE_HOURS, SessionValidity.level(now - hour, now))
+        // 没有登录记录（0）不提醒
+        assertEquals(SessionValidity.ExpiryLevel.NONE, SessionValidity.level(0L, now))
+    }
+
+    @Test
+    fun `same credential only notifies once per level`() {
+        val now = 10 * day
+        val expiresAt = now + 2 * day
+        val threeDays = SessionValidity.ExpiryLevel.THREE_DAYS
+        val oneDay = SessionValidity.ExpiryLevel.ONE_DAY
+        val twelveHours = SessionValidity.ExpiryLevel.TWELVE_HOURS
+
+        // 第一次进入 3 天档，要提醒
+        assertTrue(SessionValidity.shouldNotify(threeDays, "", expiresAt))
+        val record = SessionValidity.noticeRecord(threeDays, expiresAt)
+        // 同一份凭据、同一档不重复弹
+        assertFalse(SessionValidity.shouldNotify(threeDays, record, expiresAt))
+        // 剩得更少时升级提醒
+        assertTrue(SessionValidity.shouldNotify(oneDay, record, expiresAt))
+        val record2 = SessionValidity.noticeRecord(oneDay, expiresAt)
+        assertTrue(SessionValidity.shouldNotify(twelveHours, record2, expiresAt))
+        // 不会反过来为更宽松的档位再弹
+        assertFalse(SessionValidity.shouldNotify(threeDays, record2, expiresAt))
+        // 重新登录（截止时间变了）重新按新凭据提醒
+        assertTrue(SessionValidity.shouldNotify(threeDays, record2, expiresAt + 30 * day))
+        // 还很久（NONE）不提醒
+        assertFalse(SessionValidity.shouldNotify(SessionValidity.ExpiryLevel.NONE, "", expiresAt))
+    }
+
+    @Test
     fun `countdown text keeps two useful units`() {
         assertEquals("已过期", SessionValidity.format(-1, zh = true))
         assertEquals("不足 1 分钟", SessionValidity.format(30_000, zh = true))

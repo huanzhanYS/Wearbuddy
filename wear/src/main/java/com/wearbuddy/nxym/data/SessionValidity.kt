@@ -39,6 +39,42 @@ object SessionValidity {
         expiresAt > now && expiresAt - now <= WARN_THRESHOLD_MS
 
     /**
+     * 开屏提醒的紧急程度。剩余时间每跨过一档提示一次（3 天 → 1 天 → 12 小时），
+     * 已经过期的会话按最高一档处理，提醒用户重新登录。
+     */
+    enum class ExpiryLevel(val key: String, val rank: Int, val thresholdMs: Long) {
+        NONE("none", 0, Long.MAX_VALUE),
+        THREE_DAYS("3d", 1, 3L * 24 * 60 * 60 * 1000),
+        ONE_DAY("1d", 2, 24L * 60 * 60 * 1000),
+        TWELVE_HOURS("12h", 3, 12L * 60 * 60 * 1000)
+    }
+
+    fun level(expiresAt: Long, now: Long = System.currentTimeMillis()): ExpiryLevel {
+        if (expiresAt <= 0L) return ExpiryLevel.NONE
+        val left = expiresAt - now
+        return when {
+            left <= ExpiryLevel.TWELVE_HOURS.thresholdMs -> ExpiryLevel.TWELVE_HOURS
+            left <= ExpiryLevel.ONE_DAY.thresholdMs -> ExpiryLevel.ONE_DAY
+            left <= ExpiryLevel.THREE_DAYS.thresholdMs -> ExpiryLevel.THREE_DAYS
+            else -> ExpiryLevel.NONE
+        }
+    }
+
+    /** 提醒记录的存储格式：`等级:截止时间`，换账号或重新登录后截止时间变化即失效。 */
+    fun noticeRecord(level: ExpiryLevel, expiresAt: Long): String = "${level.rank}:$expiresAt"
+
+    /**
+     * 是否值得为这一档再弹一次：同一份凭据只在跨到更紧急的一档时提醒，
+     * 已经提醒过 1 天档就不会再为 1 天档重复弹；换了凭据（截止时间不同）重新算。
+     */
+    fun shouldNotify(level: ExpiryLevel, record: String, expiresAt: Long): Boolean {
+        if (level == ExpiryLevel.NONE) return false
+        val lastRank = record.substringBefore(':').toIntOrNull() ?: 0
+        val lastExpires = record.substringAfter(':', "").toLongOrNull() ?: 0L
+        return !(lastExpires == expiresAt && level.rank <= lastRank)
+    }
+
+    /**
      * 倒计时文案：不足 1 小时按分钟，不足 1 天按小时，其余按天 + 小时。
      * 例：`12 天 5 小时`、`3 小时 20 分`、`8 分钟`、`已过期`。
      */

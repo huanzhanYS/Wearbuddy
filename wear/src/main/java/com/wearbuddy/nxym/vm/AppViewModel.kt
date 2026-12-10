@@ -30,6 +30,8 @@ import com.wearbuddy.nxym.data.RemoteAgent
 import com.wearbuddy.nxym.data.RemoteModel
 import com.wearbuddy.nxym.data.SandboxEntry
 import com.wearbuddy.nxym.data.SessionExpiredException
+import com.wearbuddy.nxym.data.SessionValidity
+import com.wearbuddy.nxym.data.SessionValidity.ExpiryLevel
 import com.wearbuddy.nxym.data.ApkInstaller
 import com.wearbuddy.nxym.data.ChatHistoryCache
 import com.wearbuddy.nxym.data.InstallMode
@@ -124,6 +126,8 @@ data class UiState(
     val loggedIn: Boolean = false,
     /** 本次登录凭据的截止时间，0 表示未登录 / 无记录。 */
     val loginExpiresAt: Long = 0L,
+    /** 非空表示要弹「登录即将过期」开屏提醒；等级越高剩的时间越少。 */
+    val loginAlert: ExpiryLevel? = null,
     val nickname: String = "",
     val avatarUrl: String = "",
     val phone: String = "",
@@ -1109,6 +1113,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loadUsage()
     }
 
+    // ---------- 登录时效提醒 ----------
+
+    /**
+     * 开屏检查登录时效：剩不到 3 天 / 1 天 / 12 小时时提醒。
+     * 同一份凭据只在跨到更紧急的一档时再弹，记录存在 [CloudSettings.expiryNotice]；
+     * 重新登录或换账号后截止时间变化，会重新计算。
+     */
+    private fun maybeAlertLoginExpiry() {
+        val state = _ui.value
+        if (!state.loggedIn) return
+        val expiresAt = state.loginExpiresAt
+        val level = SessionValidity.level(expiresAt)
+        if (!SessionValidity.shouldNotify(level, settings.expiryNotice, expiresAt)) return
+        settings.expiryNotice = SessionValidity.noticeRecord(level, expiresAt)
+        _ui.update { it.copy(loginAlert = level) }
+    }
+
+    /** 关掉开屏提醒；界面随后再继续检查更新，保证提醒排在更新弹窗前面。 */
+    fun dismissLoginAlert() = _ui.update { it.copy(loginAlert = null) }
+
     fun openGrowthPlan() = _ui.update { it.copy(overlay = Overlay.GrowthPlan) }
 
     fun openCloudTools() = _ui.update { it.copy(overlay = Overlay.CloudTools) }
@@ -1255,7 +1279,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setForeground(foreground: Boolean) {
         foregroundNow = foreground
         repo.setForeground(foreground)
-        if (foreground) viewModelScope.launch { repo.refreshSessions() }
+        if (foreground) {
+            // 回到前台顺带看一眼登录时效，跨过 3 天 / 1 天 / 12 小时阈值时补一次提醒。
+            maybeAlertLoginExpiry()
+            viewModelScope.launch { repo.refreshSessions() }
+        }
     }
 
     // ---------- 内部 ----------
