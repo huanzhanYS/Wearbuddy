@@ -15,9 +15,13 @@ class GlassTest {
     @Test fun containersBecomeTranslucent() {
         assertTrue(glass.surfaceContainerLow.alpha < glass.surfaceContainer.alpha)
         assertTrue(glass.surfaceContainer.alpha < glass.surfaceContainerHigh.alpha)
-        assertTrue("卡片容器必须能透出背景", glass.surfaceContainer.alpha < 0.55f)
-        assertTrue("弹窗不能透到读不清", glass.surfaceContainerHigh.alpha > 0.55f)
+        assertTrue("卡片容器必须能透出背景", glass.surfaceContainer.alpha < 0.70f)
+        assertTrue("弹窗不能透到读不清", glass.surfaceContainerHigh.alpha > 0.75f)
         assertTrue(glass.surfaceContainerHigh.alpha < 1f)
+        // 背景改成真模糊之后，卡片不能顺势再透下去：模糊只解决色块硬边抢字，
+        // 不解决对比度，遮盖力掉了文字照样糊在光斑上。
+        assertTrue("卡片要够实，否则模糊也救不了文字", glass.surfaceContainer.alpha >= 0.60f)
+        assertTrue("弹窗要比卡片更实", glass.surfaceContainerHigh.alpha >= glass.surfaceContainer.alpha + 0.1f)
     }
 
     @Test fun backgroundIsClearedSoBackdropShowsThrough() {
