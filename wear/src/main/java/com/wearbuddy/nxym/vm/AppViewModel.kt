@@ -36,6 +36,7 @@ import com.wearbuddy.nxym.data.SessionValidity
 import com.wearbuddy.nxym.data.SessionValidity.ExpiryLevel
 import com.wearbuddy.nxym.data.ApkInstaller
 import com.wearbuddy.nxym.data.ChatHistoryCache
+import com.wearbuddy.nxym.data.InstallLog
 import com.wearbuddy.nxym.data.InstallMode
 import com.wearbuddy.nxym.data.InstallPreferences
 import com.wearbuddy.nxym.data.LoginBridge
@@ -1244,6 +1245,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 ApkInstaller.probeAdb(getApplication(), host, port)
             }
             _ui.update { it.copy(adbState = if (ok) "ok" else "fail", adbDetail = detail) }
+        }
+    }
+
+    /**
+     * 安装体检：装不上时用来回答「到底是哪一层拦的」。
+     *
+     * 连上 adbd 后把调用身份、pm 是否存在、未知来源/ADB 校验/安装确认三个开关的当前值、
+     * 安装器冻结状态、存储余量一次问清楚，摘要显示在对话框里，完整报告写进
+     * `Download/Wearbuddy/install-check.txt`。
+     */
+    fun diagnoseInstall() {
+        if (_ui.value.adbState == "testing") return
+        val host = installPrefs.adbHost
+        val port = installPrefs.adbPort
+        _ui.update { it.copy(adbState = "testing", adbDetail = "") }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val (ok, report) = withContext(Dispatchers.IO) {
+                ApkInstaller.diagnose(app, host, port)
+            }
+            if (ok) withContext(Dispatchers.IO) {
+                InstallLog.write(app, "地址：$host:$port\n\n$report", InstallLog.DIAG_FILE)
+            }
+            _ui.update { it.copy(adbState = if (ok) "diag" else "fail", adbDetail = report) }
         }
     }
 

@@ -126,6 +126,7 @@ interface LocalizedStrings {
     val adbOk: String
     val adbFail: String
     val adbHint: String
+    val adbDiagnose: String
     val shizukuLabel: String
     val shizukuAbsent: String
     val shizukuStopped: String
@@ -326,6 +327,7 @@ private object ZhStrings : LocalizedStrings {
     override val adbOk = "已连接"
     override val adbFail = "未连接"
     override val adbHint = "开发者选项 → 无线调试 / 本机调试（127.0.0.1:5555）"
+    override val adbDiagnose = "安装体检（装不上时点这里）"
     override val shizukuLabel = "Shizuku 状态"
     override val shizukuAbsent = "未安装"
     override val shizukuStopped = "未运行"
@@ -522,6 +524,7 @@ private object EnStrings : LocalizedStrings {
     override val adbOk = "Connected"
     override val adbFail = "Not connected"
     override val adbHint = "Developer options → Wireless debugging (127.0.0.1:5555)"
+    override val adbDiagnose = "Install check (tap when install fails)"
     override val shizukuLabel = "Shizuku"
     override val shizukuAbsent = "Not installed"
     override val shizukuStopped = "Not running"

@@ -57,26 +57,123 @@ class ApkInstallerTest {
         assertEquals(InstallMode.SYSTEM, InstallMode.of("system"))
     }
 
-    @Test fun harmonyScriptFreezesInstallerBeforeInstallingAndRestoresAfter() {
+    @Test fun harmonyScriptTriesFourStrategiesAndAlwaysRestores() {
         val script = ApkInstaller.harmonyInstallScript("/data/local/tmp/x.apk")
-        val disable = script.indexOf("pm disable-user --user 0")
-        val install = script.indexOf("pm install -r -d -t /data/local/tmp/x.apk")
+        // 四步必须按代价从低到高排：原样装 → 关校验 → 换调用身份 → 伪装市场来源
+        val marks = (1..4).map { script.indexOf("WB_TRY$it:") }
+        assertTrue("四种方式都要出现在脚本里", marks.all { it > 0 })
+        assertEquals("策略顺序不能乱", marks.sorted(), marks)
+        assertTrue("第二步要关掉 APK 校验", script.contains("verifier_verify_adb_installs 0"))
+        assertTrue("第二步要放行未知来源", script.contains("install_non_market_apps 1"))
+        assertTrue("第二步要放行自身的安装权限", script.contains("appops set com.wearbuddy.nxym"))
+        assertTrue("第三步要换成电脑 adb 的调用身份", script.contains("-i com.android.shell --user 0"))
+        assertTrue("第四步要伪装市场来源", script.contains("com.huawei.appmarket"))
+        // 结论标记要在四步之后
+        val result = script.indexOf("WB_RESULT:")
+        assertTrue(result > marks[3])
+        // 解冻必须无条件执行（不是"成功才解冻"），且不能碰用户自己冻结的安装器
         val enable = script.indexOf("pm enable")
-        assertTrue("要先冻结安装器", disable in 0 until install)
-        assertTrue("安装后必须解冻", enable > install)
-        // 解冻要跟着安装走，而不是跟成功与否走：脚本里不能有 "&& pm enable"
-        assertTrue(script.contains("echo EXIT:"))
-        // 原本被用户冻结的安装器不能被我们顺手解冻
+        assertTrue("装完必须解冻", enable > result)
         assertTrue(script.contains("pm list packages -d"))
         assertTrue(script.contains("[ \"\$d\" = 0 ]"))
         // 临时包要清理
         assertTrue(script.trimEnd().endsWith("rm -f /data/local/tmp/x.apk"))
     }
 
-    @Test fun harmonyFailuresAreExplained() {
-        val text = ApkInstaller.explain("Error: Installation of this package is not allowed", 1)
-        assertTrue(text.contains("HarmonyOS"))
-        val failure = ApkInstaller.explain("Failure [INSTALL_FAILED_HUAWEI_VERIFY_FAILED]", 1)
-        assertTrue(failure.contains("HarmonyOS"))
+    @Test fun harmonyOutcomeIsParsedFromMarks() {
+        // 第一条就成功
+        val first = ApkInstaller.parseHarmonyOutcome(
+            "WB_ID:uid=2000(shell)\nWB_TRY1:Success\nWB_RESULT:0\n"
+        )
+        assertTrue(first.installed)
+        assertEquals(1, first.strategy)
+
+        // 走到第三步才成（换调用身份），并记录了冻结动作
+        val third = ApkInstaller.parseHarmonyOutcome(
+            "WB_TRY1:Failure [INSTALL_FAILED_USER_RESTRICTED]\n" +
+                "WB_STAGE:unlock\nWB_FROZEN\n" +
+                "WB_TRY2:Failure [INSTALL_FAILED_USER_RESTRICTED]\n" +
+                "WB_TRY3:Success\n" +
+                "WB_RESULT:0\n"
+        )
+        assertTrue(third.installed)
+        assertEquals(3, third.strategy)
+        assertTrue(third.frozen)
+
+        // 四条全失败：原因取最后一条非空回显，而不是空串
+        val failed = ApkInstaller.parseHarmonyOutcome(
+            "WB_TRY1:Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]\n" +
+                "WB_TRY2:Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]\n" +
+                "WB_TRY3:\n" +
+                "WB_RESULT:1\n"
+        )
+        assertTrue(!failed.installed)
+        assertTrue(failed.failure.contains("USER_RESTRICTED"))
+
+        // 没有 WB_RESULT（进程被 pm 结束）：不能当成失败
+        val killed = ApkInstaller.parseHarmonyOutcome("Performing Streamed Install")
+        assertTrue(!killed.installed)
+    }
+
+    @Test fun sectionStopsAtNextMark() {
+        val output = "WB_TRY1:Failure [A]\nWB_TRY2:Success\nWB_RESULT:0"
+        assertEquals("Failure [A]", ApkInstaller.section(output, "WB_TRY1")?.trim())
+        assertEquals("Success", ApkInstaller.section(output, "WB_TRY2")?.trim())
+        assertEquals("0", ApkInstaller.section(output, "WB_RESULT")?.trim())
+        assertEquals(null, ApkInstaller.section(output, "WB_TRY9"))
+    }
+
+    @Test fun harmonyFailuresAreExplainedWithoutContradiction() {
+        // 已经在 HarmonyOS 模式里，不能再提示"请用 HarmonyOS 模式"
+        val inHarmony = ApkInstaller.explain(
+            "Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]", 1, harmony = true
+        )
+        assertTrue(inHarmony.contains("拒绝"))
+        assertTrue("要带上 pm 的原文，否则没法判断是哪一层拦的", inHarmony.contains("USER_RESTRICTED"))
+        assertTrue(!inHarmony.contains("请用 HarmonyOS 模式"))
+
+        // 其它通道仍指向 HarmonyOS 模式
+        val elsewhere = ApkInstaller.explain("Error: Installation of this package is not allowed", 1)
+        assertTrue(elsewhere.contains("HarmonyOS"))
+        assertTrue(ApkInstaller.explain("Failure [INSTALL_FAILED_HUAWEI_VERIFY_FAILED]", 1).contains("HarmonyOS"))
+    }
+
+    @Test fun huaweiWatchIsDetected() {
+        assertTrue(ApkInstaller.isHuaweiWatch("HUAWEI", "HUAWEI"))
+        assertTrue(ApkInstaller.isHuaweiWatch("HONOR", "honor"))
+        assertTrue(ApkInstaller.isHuaweiWatch("Huawei", "harmony"))
+        assertTrue(!ApkInstaller.isHuaweiWatch("samsung", "samsung"))
+        assertTrue(!ApkInstaller.isHuaweiWatch("Xiaomi", "Redmi"))
+    }
+
+    @Test fun diagnoseScriptCoversTheDecidingFactors() {
+        val script = ApkInstaller.diagnoseScript("com.example.app")
+        listOf("id=", "pm=", "nonmarket=", "verifier=", "adbconfirm=", "appops", "disabled=", "market=")
+            .forEach { assertTrue("体检要包含 $it", script.contains(it)) }
+        assertTrue("要能看出调用身份", script.contains("com.example.app"))
+        assertTrue(script.trimEnd().endsWith("echo WB_DIAG:end"))
+    }
+
+    @Test fun diagnoseSummaryStaysOneLine() {
+        val report = """
+            WB_DIAG:begin
+            id=uid=2000(shell) gid=2000(shell)
+            model=HUAWEI WATCH 4
+            pm=/system/bin/pm
+            free=1.2G
+            nonmarket=1
+            verifier=0
+            adbconfirm=0
+            disabled=android.packageinstaller
+            market=com.huawei.appmarket
+            WB_DIAG:end
+        """.trimIndent()
+        val summary = ApkInstaller.summarise(report)
+        assertTrue(summary.contains("pm 可用"))
+        assertTrue(summary.contains("shell"))
+        assertTrue(summary.contains("com.huawei.appmarket"))
+        assertTrue("体检摘要不能换行，否则对话框排版会乱", !summary.contains('\n'))
+        // 只有 hdc 没有 pm 的设备要明确说出来，而不是显示 "pm 可用"
+        assertTrue(ApkInstaller.summarise("pm=none\n").contains("hdc"))
     }
 }

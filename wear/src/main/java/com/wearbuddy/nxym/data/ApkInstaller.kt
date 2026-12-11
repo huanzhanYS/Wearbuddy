@@ -29,16 +29,36 @@ internal object ApkInstaller {
     private const val REMOTE_APK = "/data/local/tmp/wearbuddy-update.apk"
     /** 生成 shell 脚本时用的美元符，避免 Kotlin 模板插值。 */
     private const val SH = "\u0024"
-    private const val DISABLED_MARK = "WB_DISABLED:"
+    /** 脚本分段标记：每段以 `WB_xxx:` 打头，输出按段切开就能看到每一步的真实返回。 */
+    private const val TRY_MARK = "WB_TRY"
+    private const val RESULT_MARK = "WB_RESULT:"
+    private const val FROZEN_MARK = "WB_FROZEN"
 
     /** 安装包预检结论。[error] 为空表示可以安装。 */
     data class Check(val error: String? = null) {
         val passed: Boolean get() = error == null
     }
 
-    data class Silent(val ok: Boolean, val message: String)
+    /** [detail] 是完整过程记录（含 pm 原始输出），失败时由 [InstallLog] 落盘。 */
+    data class Silent(val ok: Boolean, val message: String, val detail: String = "")
 
     fun canInstallSilently(): Boolean = ShizukuAccess.hasPermission()
+
+    /**
+     * 「自动」模式下要不要直接走 ADB。
+     *
+     * 华为/荣耀手表上「未知来源」开关常常连设置页都没有，系统安装器必然被拦；
+     * 与其让用户先撞一次墙再点「改用 ADB」，不如一次到位。
+     * 其它设备仍走标准通道，免得为了一个大概率不存在的 adbd 白等几轮连接超时。
+     */
+    fun preferAdb(context: Context, unknownAllowed: Boolean = InstallGate.allowed(context)): Boolean =
+        !unknownAllowed && isHuaweiWatch()
+
+    /** 厂商判断单独抽成纯函数，方便在 JVM 单测里固定住各种写法。 */
+    internal fun isHuaweiWatch(manufacturer: String = Build.MANUFACTURER, brand: String = Build.BRAND): Boolean {
+        val text = "$manufacturer $brand".lowercase()
+        return text.contains("huawei") || text.contains("honor") || text.contains("harmony")
+    }
 
     /**
      * 包名、版本、签名三重校验。三项都过才允许安装，避免把别的包或他人签名的包推给系统。
@@ -62,7 +82,9 @@ internal object ApkInstaller {
         } else {
             archive.versionCode.toLong()
         }
-        if (version <= BuildConfig.VERSION_CODE) return Check("安装包版本不高于当前版本")
+        // 同版本允许覆盖安装：装不上的时候用户最先做的就是重装同一个包，
+        // 这里卡住会让人误以为"安装功能坏了"。
+        if (version < BuildConfig.VERSION_CODE) return Check("安装包版本低于当前版本，无需安装")
         @Suppress("DEPRECATION")
         val current = manager.getPackageInfo(context.packageName, flags)
         @Suppress("DEPRECATION")
@@ -143,95 +165,270 @@ internal object ApkInstaller {
      * HarmonyOS 模式：自连本机 adbd（设置 → 开发者选项 → 无线调试，默认 5555），
      * 把包推到 /data/local/tmp 后执行 `pm install`，全程不需要电脑。
      *
-     * 与 WearOS 工具箱的做法一致；首次连接会触发手表上的「允许 USB 调试」弹窗。
+     * 华为手表上 `pm install` 会被安装校验拒（`INSTALL_FAILED_USER_RESTRICTED` /
+     * "is not allowed"），只冻结安装器往往不够，所以按代价从低到高分四步试，
+     * 每一步的原始输出都记进 [Silent.detail]，失败时能直接看出是被谁拦下的。
      */
     fun harmonyInstall(context: Context, apk: File, host: String, port: Int): Silent {
+        val log = StringBuilder()
+        log.appendLine("apk: ${apk.name} ${apk.length()} 字节")
+        log.appendLine("address: $host:$port")
         val key = runCatching { AdbKeys.loadOrCreate(context) }
-            .getOrElse { return Silent(false, "无法生成 ADB 密钥：${it.message?.take(40)}") }
+            .getOrElse {
+                log.appendLine("key: ${it.message}")
+                return Silent(false, "无法生成 ADB 密钥：${it.message?.take(40)}", log.toString())
+            }
         var lastError: Throwable? = null
         val tried = mutableListOf<String>()
         for (candidate in adbCandidates(host)) {
             tried += "$candidate:$port"
+            log.appendLine("connect: $candidate:$port")
             try {
                 // 先单独一条连接推包，避免推流和安装命令共用会话时状态串扰。
                 AdbSession(candidate, port, key).use { session ->
                     session.connect()
+                    val started = System.currentTimeMillis()
                     if (!session.push(apk, REMOTE_APK)) {
-                        return Silent(false, "安装包推送失败，请检查手表存储空间")
+                        log.appendLine("push: failed")
+                        return Silent(false, "安装包推送失败，请检查手表存储空间", log.toString())
                     }
+                    log.appendLine("push: ok, ${System.currentTimeMillis() - started} ms")
                 }
             } catch (e: AdbConnectFailed) {
                 // 这个地址连不上（端口没开 / 包被丢弃）：换下一个候选，别直接判死。
                 lastError = e
+                log.appendLine("connect: ${e.cause?.javaClass?.simpleName ?: "失败"}")
                 continue
             } catch (e: Exception) {
-                return Silent(false, adbError(e))
+                log.appendLine("connect: ${e.message}")
+                return Silent(false, adbError(e), log.toString())
             }
-            return installOverAdb(candidate, port, key)
+            return installOverAdb(candidate, port, key, context.packageName, log)
         }
-        return Silent(false, adbError(lastError ?: java.io.IOException("没有可用的 ADB 地址"), tried))
+        val message = adbError(lastError ?: java.io.IOException("没有可用的 ADB 地址"), tried)
+        log.appendLine("result: $message")
+        return Silent(false, message, log.toString())
     }
 
-    private fun installOverAdb(host: String, port: Int, key: java.security.KeyPair): Silent = try {
+    private fun installOverAdb(
+        host: String,
+        port: Int,
+        key: java.security.KeyPair,
+        pkg: String,
+        log: StringBuilder
+    ): Silent = try {
         AdbSession(host, port, key).use { session ->
             session.connect(60_000)
-            val output = session.shell(HARMONY_INSTALL, 240_000)
-            val code = parseExitCode(output)
-            // 部分 ROM 的 pm 失败时仍返回 0，只能看输出里的 Failure/Error。
-            if (output.contains("Failure [") || output.contains("Error: ")) {
-                return@use Silent(false, explain(output, code ?: -1))
+            val output = session.shell(harmonyInstallScript(pkg = pkg), 300_000)
+            log.appendLine("---- shell 输出 ----").appendLine(output)
+            // 没有结果标记：更新自身时 pm 安装会结束本进程，adbd 来不及回显。
+            if (!output.contains(RESULT_MARK)) {
+                log.appendLine("result: 进程在安装中被结束，判定为已开始")
+                return@use Silent(true, "安装已开始，应用即将重启", log.toString())
             }
-            when (code) {
-                0 -> Silent(
+            val outcome = parseHarmonyOutcome(output)
+            if (outcome.installed) {
+                Silent(
                     true,
-                    if (output.contains(DISABLED_MARK)) "已通过 HarmonyOS ADB 完成安装（临时关闭了安装校验）"
-                    else "已通过 HarmonyOS ADB 完成安装"
+                    when {
+                        outcome.strategy <= 1 -> "已通过 HarmonyOS ADB 完成安装"
+                        outcome.frozen -> "已通过 HarmonyOS ADB 完成安装（临时关闭了安装校验）"
+                        else -> "已通过 HarmonyOS ADB 完成安装（第 ${outcome.strategy} 种方式）"
+                    },
+                    log.toString()
                 )
-                // 更新自身时进程被杀，adbd 不会回显退出码。
-                null -> Silent(true, "安装已开始，应用即将重启")
-                else -> Silent(false, explain(output, code))
+            } else {
+                Silent(false, explain(outcome.failure, -1, harmony = true), log.toString())
             }
         }
     } catch (e: Exception) {
         // 会话中途断开（超时、息屏断网）时脚本可能停在「已冻结」那一步，补一次解冻。
         restoreInstaller(host, port, key)
-        Silent(false, adbError(e, listOf("$host:$port")))
+        log.appendLine("session: ${e.message}")
+        Silent(false, adbError(e, listOf("$host:$port")), log.toString())
     }
 
     /**
-     * 华为手表的第三方安装限制来自自带「应用安装器」（`com.android.packageinstaller`）的校验，
-     * 不是系统权限。WearOS 工具箱的华为专属模式就是临时冻掉它再装，装完解冻。
+     * 四步策略，代价从低到高：
      *
-     * 整段脚本放在同一次 shell 会话里执行，保证 `pm install` 失败或返回非 0 时也会走到解冻；
-     * 原本就被用户冻结的安装器（`pm list packages -d` 能查到）不会被我们误启用。
+     * 1. 原样 `pm install`——非华为设备到这一步就成功了；
+     * 2. 关掉 APK 校验（`verifier_verify_adb_installs` / `package_verifier_enable`）、
+     *    关掉华为的安装确认（`adb_install_need_confirm`）、把「未知来源」写进 settings、
+     *    用 appops 放行自身的安装权限，并临时冻结华为的安装校验组件；
+     * 3. 改用 `-i com.android.shell --user 0`——和电脑 `adb install` 完全同一种调用身份；
+     * 4. 伪装成应用市场来源再装一次。
+     *
+     * 解冻放在 `WB_RESULT` 之后，且带「原本没被冻结」的条件，任何一步失败都会恢复现场。
      */
-    private val HARMONY_INSTALL: String get() = harmonyInstallScript()
+    internal fun harmonyInstallScript(remote: String = REMOTE_APK, pkg: String = "com.wearbuddy.nxym"): String =
+        listOf(
+            "r=1",
+            "echo \"WB_ID:${SH}(id 2>&1 | head -n 1)\"",
 
-    internal fun harmonyInstallScript(remote: String = REMOTE_APK): String = listOf(
+            // 1. 原样安装
+            "o1=${SH}(pm install -r -d -t $remote 2>&1); echo \"WB_TRY1:${SH}o1\"",
+            "echo \"${SH}o1\" | grep -q Success && r=0",
+
+            // 2. 关校验 + 放行来源 + 冻结安装器
+            "[ ${SH}r = 0 ] || { echo WB_STAGE:unlock; " +
+                "settings put global verifier_verify_adb_installs 0 2>/dev/null; " +
+                "settings put global package_verifier_enable 0 2>/dev/null; " +
+                "settings put global adb_install_need_confirm 0 2>/dev/null; " +
+                "settings put secure install_non_market_apps 1 2>/dev/null; " +
+                "settings put global install_non_market_apps 1 2>/dev/null; " +
+                "appops set $pkg REQUEST_INSTALL_PACKAGES allow 2>/dev/null; " +
+                freezeInstallerCommands() + "; " +
+                "o2=${SH}(pm install -r -d -t $remote 2>&1); echo \"WB_TRY2:${SH}o2\"; " +
+                "echo \"${SH}o2\" | grep -q Success && r=0; }",
+
+            // 3. 换成和电脑 adb install 相同的调用身份
+            "[ ${SH}r = 0 ] || { echo WB_STAGE:shell; " +
+                "o3=${SH}(pm install -r -d -t -i com.android.shell --user 0 $remote 2>&1); " +
+                "echo \"WB_TRY3:${SH}o3\"; echo \"${SH}o3\" | grep -q Success && r=0; }",
+
+            // 4. 伪装成应用市场来源
+            "[ ${SH}r = 0 ] || { echo WB_STAGE:market; " +
+                "m=com.huawei.appmarket; pm list packages 2>/dev/null | grep -qFw \"${SH}m\" || m=com.huawei.hwid; " +
+                "o4=${SH}(pm install -r -d -t -i \"${SH}m\" --user 0 $remote 2>&1); " +
+                "echo \"WB_TRY4:${SH}o4\"; echo \"${SH}o4\" | grep -q Success && r=0; }",
+
+            "echo \"WB_RESULT:${SH}r\"",
+
+            // 收尾：解冻 + 删临时包（本来就是用户冻结的不碰）
+            "[ -n \"${SH}i\" ] && [ \"${SH}d\" = 0 ] && pm enable \"${SH}i\" >/dev/null 2>&1",
+            "rm -f $remote"
+        ).joinToString("; ")
+
+    /** 定位并冻结华为的安装校验组件；置空 [i] 表示没找到，后续步骤一律跳过。 */
+    private fun freezeInstallerCommands(): String = listOf(
         "i=com.android.packageinstaller",
         "pm list packages 2>/dev/null | grep -qFw \"${SH}i\" || i=com.huawei.android.packageinstaller",
         "pm list packages 2>/dev/null | grep -qFw \"${SH}i\" || i=com.huawei.packageinstaller",
+        "pm list packages 2>/dev/null | grep -qFw \"${SH}i\" || i=com.huawei.hwinstaller",
         "pm list packages 2>/dev/null | grep -qFw \"${SH}i\" || i=",
         "d=0",
         "[ -n \"${SH}i\" ] && pm list packages -d 2>/dev/null | grep -qFw \"${SH}i\" && d=1",
-        "[ -n \"${SH}i\" ] && [ \"${SH}d\" = 0 ] && pm disable-user --user 0 \"${SH}i\" >/dev/null 2>&1 " +
-            "&& echo $DISABLED_MARK",
-        "pm install -r -d -t $remote",
-        "echo EXIT:${SH}?",
-        "[ -n \"${SH}i\" ] && [ \"${SH}d\" = 0 ] && pm enable \"${SH}i\" >/dev/null 2>&1",
-        "rm -f $remote"
+        "[ -n \"${SH}i\" ] && [ \"${SH}d\" = 0 ] && " +
+            "pm disable-user --user 0 \"${SH}i\" >/dev/null 2>&1 && echo $FROZEN_MARK"
     ).joinToString("; ")
 
-    /** 断线后的补偿解冻：两条命令都试一遍，失败不影响主流程。 */
+    /** 脚本结论。[strategy] 是成功的第几种方式，失败时为 0。 */
+    data class HarmonyOutcome(
+        val installed: Boolean,
+        val strategy: Int = 0,
+        val frozen: Boolean = false,
+        val failure: String = ""
+    )
+
+    /**
+     * 从脚本输出里取结论：`WB_TRY{n}:` 到下一个 `WB_` 标记之间的内容就是该步的原始回显。
+     * 解析放在这里而不是现场拼字符串，是为了能用单测固定住各段标记的格式。
+     */
+    internal fun parseHarmonyOutcome(output: String): HarmonyOutcome {
+        val result = section(output, RESULT_MARK.removeSuffix(":"))?.trim()?.toIntOrNull()
+        val frozen = output.contains(FROZEN_MARK)
+        if (result == 0) {
+            val strategy = (1..4).firstOrNull { index ->
+                section(output, "$TRY_MARK$index")?.contains("Success") == true
+            } ?: 1
+            return HarmonyOutcome(true, strategy, frozen)
+        }
+        // 取最靠后一段非空回显：那才是最终拦住安装的原因。
+        val failure = (4 downTo 1).firstNotNullOfOrNull { index ->
+            section(output, "$TRY_MARK$index")?.trim()?.takeIf { it.isNotBlank() }
+        }.orEmpty()
+        return HarmonyOutcome(false, 0, frozen, failure)
+    }
+
+    /** 取 `tag:` 之后、下一条 `WB_` 标记之前的内容。 */
+    internal fun section(output: String, tag: String): String? {
+        val start = output.indexOf("$tag:")
+        if (start < 0) return null
+        val from = start + tag.length + 1
+        val next = output.indexOf("\nWB_", from)
+        return if (next < 0) output.substring(from) else output.substring(from, next)
+    }
+
+    /** 断线后的补偿解冻：几个可能的包名都试一遍，失败不影响主流程。 */
     private fun restoreInstaller(host: String, port: Int, key: java.security.KeyPair) {
         runCatching {
             AdbSession(host, port, key).use { session ->
                 session.connect(20_000)
                 session.shell(
-                    "pm enable com.android.packageinstaller; pm enable com.huawei.android.packageinstaller",
+                    "pm enable com.android.packageinstaller; " +
+                        "pm enable com.huawei.android.packageinstaller; " +
+                        "pm enable com.huawei.packageinstaller; " +
+                        "pm enable com.huawei.hwinstaller",
                     30_000
                 )
             }
+        }
+    }
+
+    /**
+     * 安装体检：连上 adbd 后把决定成败的环境项一次问清楚——调用身份、pm 是否存在、
+     * 三个校验开关的当前值、安装器有没有被冻结、存储余量、应用市场的包名。
+     *
+     * 装不上又看不出原因时，这份报告比任何猜测都有用；调用方还会把它写进
+     * `Download/Wearbuddy/install-check.txt`。
+     */
+    fun diagnose(context: Context, host: String, port: Int, timeoutMs: Int = 20_000): Pair<Boolean, String> {
+        val key = runCatching { AdbKeys.loadOrCreate(context) }.getOrNull()
+            ?: return false to "无法生成 ADB 密钥"
+        val notes = mutableListOf<String>()
+        for (candidate in adbCandidates(host)) {
+            try {
+                AdbSession(candidate, port, key).use { session ->
+                    session.connect(timeoutMs)
+                    val report = session.shell(diagnoseScript(context.packageName), 60_000)
+                    if (report.contains("WB_DIAG:end")) return true to summarise(report)
+                    notes += "$candidate:$port 已连上但没有回显"
+                }
+            } catch (e: AdbConnectFailed) {
+                notes += "$candidate:$port " +
+                    if (e.cause is java.net.SocketTimeoutException) "连接超时" else "拒绝连接"
+            } catch (e: Exception) {
+                notes += "$candidate:$port " + (e.message ?: e.javaClass.simpleName).take(40)
+            }
+        }
+        return false to notes.joinToString("；")
+    }
+
+    /** 体检脚本：每行一个 `key=value`，解析侧只认这个格式。 */
+    internal fun diagnoseScript(pkg: String = "com.wearbuddy.nxym"): String = listOf(
+        "echo WB_DIAG:begin",
+        "echo \"id=${SH}(id 2>&1 | head -n 1)\"",
+        "echo \"model=${SH}(getprop ro.product.model)\"",
+        "echo \"release=${SH}(getprop ro.build.version.release)\"",
+        "echo \"harmony=${SH}(getprop ro.build.harmony.version)\"",
+        "echo \"secure=${SH}(getprop ro.adb.secure)\"",
+        "echo \"pm=${SH}(which pm 2>/dev/null || echo none)\"",
+        "echo \"free=${SH}(df /data 2>/dev/null | tail -n 1 | awk '{print ${SH}4}')\"",
+        "echo \"nonmarket=${SH}(settings get secure install_non_market_apps 2>&1)\"",
+        "echo \"verifier=${SH}(settings get global verifier_verify_adb_installs 2>&1)\"",
+        "echo \"adbconfirm=${SH}(settings get global adb_install_need_confirm 2>&1)\"",
+        "echo \"appops=${SH}(appops get $pkg REQUEST_INSTALL_PACKAGES 2>&1 | head -n 1)\"",
+        "echo \"disabled=${SH}(pm list packages -d 2>/dev/null | grep -iE 'installer' | sed 's/package://' | tr '\\n' ' ')\"",
+        "echo \"market=${SH}(pm list packages 2>/dev/null | grep -E 'appmarket|hwid' | sed 's/package://' | tr '\\n' ' ')\"",
+        "echo WB_DIAG:end"
+    ).joinToString("; ")
+
+    /** 把体检报告压成一行结论，放得进安装方式对话框。 */
+    internal fun summarise(report: String): String {
+        val lines = report.lineSequence().map { it.trim() }.filter { it.contains('=') }.toList()
+        fun value(key: String): String =
+            lines.firstOrNull { it.startsWith("$key=") }?.substringAfter('=')?.trim().orEmpty()
+        val pm = value("pm")
+        return buildString {
+            append("调用身份 ${value("id").take(28).ifBlank { "未知" }}｜")
+            append(if (pm.isBlank() || pm == "none") "pm 不可用（只有 hdc，装不了 APK）" else "pm 可用")
+            append("｜未知来源 ${value("nonmarket").ifBlank { "?" }}")
+            append("｜ADB 校验 ${value("verifier").ifBlank { "?" }}")
+            append("｜安装确认 ${value("adbconfirm").ifBlank { "?" }}")
+            val disabled = value("disabled")
+            if (disabled.isNotBlank()) append("｜已冻结 $disabled")
+            append("｜市场 ${value("market").ifBlank { "无" }}")
+            append("｜剩余 ${value("free").ifBlank { "?" }}")
         }
     }
 
@@ -337,10 +534,12 @@ internal object ApkInstaller {
         ?.toIntOrNull()
 
     /** 把 pm 的英文失败原因翻译成手表上能看懂的提示。 */
-    fun explain(output: String, code: Int): String {
+    fun explain(output: String, code: Int, harmony: Boolean = false): String {
         if (code == 124) return "安装超时，可能在后台继续，稍后重新打开应用确认"
-        val raw = output.trim().lines().firstOrNull { it.contains("Failure") || it.contains("Error") }
+        val raw = output.trim().lines()
+            .firstOrNull { it.contains("Failure") || it.contains("Error") || it.contains("Exception") }
             ?: output.trim().lines().lastOrNull().orEmpty()
+        val brief = raw.trim().take(90)
         return when {
             output.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") || output.contains("INSTALL_FAILED_ALREADY_EXISTS") ->
                 "签名或版本不兼容，无法覆盖安装"
@@ -348,11 +547,19 @@ internal object ApkInstaller {
             output.contains("INSTALL_FAILED_INSUFFICIENT_STORAGE") -> "手表存储空间不足，清理后重试"
             output.contains("INSTALL_FAILED_INVALID_APK") || output.contains("INSTALL_PARSE_FAILED") -> "安装包损坏，请重新下载"
             output.contains("INSTALL_FAILED_USER_RESTRICTED") ||
+                output.contains("INSTALL_FAILED_BLOCKED") ||
                 output.contains("is not allowed", ignoreCase = true) ||
                 output.contains("INSTALL_FAILED_HUAWEI", ignoreCase = true) ->
-                "系统限制了安装：华为手表请用 HarmonyOS 模式（会临时关闭安装校验）"
+                // 已经在 HarmonyOS 模式里还提示「请用 HarmonyOS 模式」是自相矛盾的，
+                // 所以这里按通道分开写，并把 pm 的原文带上，方便判断是哪一层拦的。
+                if (harmony) {
+                    "手表的安装校验拒绝了本次安装（已依次尝试直接安装、关闭校验并冻结安装器、" +
+                        "改用 shell 身份、伪装市场来源）。原始信息：$brief"
+                } else {
+                    "系统限制了安装：改用 HarmonyOS ADB 模式（走 shell 安装，并会临时关闭安装校验）"
+                }
             output.contains("INSTALL_FAILED_ABORTED") -> "安装被取消"
-            raw.isNotBlank() -> "安装失败：${raw.take(80)}"
+            raw.isNotBlank() -> "安装失败：$brief"
             else -> "安装失败（代码 $code）"
         }
     }

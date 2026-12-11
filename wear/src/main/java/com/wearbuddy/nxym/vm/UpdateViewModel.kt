@@ -9,6 +9,7 @@ import com.wearbuddy.nxym.data.ApkInstaller
 import com.wearbuddy.nxym.data.AppRelease
 import com.wearbuddy.nxym.data.AppUpdates
 import com.wearbuddy.nxym.data.InstallGate
+import com.wearbuddy.nxym.data.InstallLog
 import com.wearbuddy.nxym.data.InstallMode
 import com.wearbuddy.nxym.data.InstallPreferences
 import com.wearbuddy.nxym.data.UpdateDownloads
@@ -137,21 +138,7 @@ class UpdateViewModel(app: Application): AndroidViewModel(app) {
                 val mode = prefs.mode
                 val silentReady = ApkInstaller.canInstallSilently()
                 if (mode == InstallMode.HARMONY) {
-                    mutable.update {
-                        it.copy(installChannel = "harmony", installNote = "正在通过 HarmonyOS ADB 安装…")
-                    }
-                    mutable.value.release?.version?.let(prefs::markPending)
-                    val result = withContext(Dispatchers.IO) {
-                        ApkInstaller.harmonyInstall(app, file, prefs.adbHost, prefs.adbPort)
-                    }
-                    mutable.update {
-                        it.copy(
-                            installing = false,
-                            installChannel = "harmony",
-                            installNote = if (result.ok) result.message else null,
-                            error = if (result.ok) null else result.message
-                        )
-                    }
+                    runAdbInstall(app, file)
                     return@launch
                 }
                 if (mode == InstallMode.SILENT && !silentReady) {
@@ -195,6 +182,12 @@ class UpdateViewModel(app: Application): AndroidViewModel(app) {
                     }
                     return@launch
                 }
+                if (!InstallGate.allowed(app) && ApkInstaller.preferAdb(app)) {
+                    // 华为手表上「未知来源」经常连设置页都没有：与其让用户撞墙再点
+                    // 「改用 ADB」，不如这一次就直接从 ADB 走。
+                    runAdbInstall(app, file)
+                    return@launch
+                }
                 if (!InstallGate.allowed(app)) {
                     mutable.update {
                         it.copy(
@@ -218,6 +211,43 @@ class UpdateViewModel(app: Application): AndroidViewModel(app) {
                 }
             } catch (e: CancellationException) { throw e }
               catch (e: Exception) { mutable.update { it.copy(installing = false, error = e.message ?: "安装失败") } }
+        }
+    }
+
+    /**
+     * HarmonyOS ADB 通道的完整一轮：安装 + 落盘日志 + 回填界面。
+     *
+     * 日志不管成败都写。装不上时界面只能放一句概括，而真正拦人的是
+     * `pm install` 的英文回显和脚本里每一步的结果，那才是下次修问题的依据。
+     */
+    private suspend fun runAdbInstall(app: Application, file: File) {
+        mutable.update {
+            it.copy(installChannel = "harmony", installNote = "正在通过 HarmonyOS ADB 安装…")
+        }
+        mutable.value.release?.version?.let(prefs::markPending)
+        val result = withContext(Dispatchers.IO) {
+            ApkInstaller.harmonyInstall(app, file, prefs.adbHost, prefs.adbPort)
+        }
+        val logPath = withContext(Dispatchers.IO) {
+            InstallLog.write(
+                app,
+                buildString {
+                    appendLine("通道：HarmonyOS ADB ${prefs.adbHost}:${prefs.adbPort}")
+                    appendLine("结果：${if (result.ok) "成功" else "失败"}")
+                    appendLine("提示：${result.message}")
+                    appendLine()
+                    append(result.detail)
+                }
+            )
+        }
+        mutable.update {
+            it.copy(
+                installing = false,
+                installChannel = "harmony",
+                installNote = if (result.ok) result.message
+                else logPath?.let { path -> "详细日志已存到 $path" },
+                error = if (result.ok) null else result.message
+            )
         }
     }
 

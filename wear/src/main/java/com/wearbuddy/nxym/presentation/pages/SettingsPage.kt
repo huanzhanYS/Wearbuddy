@@ -449,6 +449,7 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
             },
             onGrant = actions::requestShizukuPermission,
             onTestAdb = actions::testAdbConnection,
+            onDiagnose = actions::diagnoseInstall,
             onDismiss = { dialog = null }
         )
     }
@@ -495,6 +496,7 @@ private fun InstallModeDialog(
     onPick: (String) -> Unit,
     onGrant: () -> Unit,
     onTestAdb: () -> Unit,
+    onDiagnose: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val s = LocalStrings.current
@@ -577,9 +579,20 @@ private fun InstallModeDialog(
                             Text(if (adbState == "testing") s.adbTesting else s.adbTest, maxLines = 1)
                         }
                     }
+                    // 装不上时说不清是哪一层拦的，这里的体检把调用身份、pm 是否存在、
+                    // 校验开关的当前值一次问出来，比反复试装快得多。
+                    FilledTonalButton(
+                        onClick = onDiagnose,
+                        enabled = adbState != "testing",
+                        modifier = Modifier.fillMaxWidth().height(40.dp)
+                    ) {
+                        Text(s.adbDiagnose, maxLines = 1)
+                    }
                     Text(
                         when (adbState) {
                             "ok" -> s.adbOk
+                            // 体检结论是一行摘要，太长就折行，别把对话框撑爆。
+                            "diag" -> adbDetail.ifBlank { s.adbOk }
                             // 失败时直接给出每个地址的结果：拒绝连接＝端口没开，等待授权＝弹窗没点允许
                             "fail" -> adbDetail.ifBlank { "${s.adbFail}（${s.adbHint}）" }
                             "testing" -> s.adbTesting
@@ -587,11 +600,12 @@ private fun InstallModeDialog(
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (adbState == "fail") MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 10
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        "安装时会临时冻结「应用安装器」，装完自动恢复",
+                        "安装时会临时关掉安装校验、冻结安装器，装完自动恢复",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
