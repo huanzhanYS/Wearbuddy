@@ -27,8 +27,8 @@ android {
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 31
-        versionName = "1.0.0.13"
+        versionCode = 32
+        versionName = "1.0.0.14"
     }
 
     // Release 专用签名：手表侧载与覆盖升级需要固定签名
@@ -71,6 +71,20 @@ android {
         abortOnError = false
     }
 }
+
+// 仓库根的 contributors.json 打进 assets：APK 自带一份名单，断网也能显示。
+// 名单由 .github/workflows/contributors.yml 自动生成并提交，客户端启动后再尝试拉最新。
+// 注意：assets.srcDir 不接受 Provider（AGP 判断不了它是生成目录还是静态目录），
+// 所以这里用解析好的 File，让 Copy 任务写到同一个位置。
+val contributorsDir = layout.buildDirectory.dir("generated/contributors").get().asFile
+val contributorsAsset = tasks.register<Copy>("contributorsAsset") {
+    val source = rootProject.file("contributors.json")
+    onlyIf { source.exists() }
+    from(source)
+    into(contributorsDir)
+}
+android.sourceSets.getByName("main").assets.srcDir(contributorsDir)
+tasks.named("preBuild") { dependsOn(contributorsAsset) }
 
 dependencies {
     testImplementation(libs.junit)

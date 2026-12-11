@@ -190,6 +190,11 @@ interface LocalizedStrings {
     val sourceRepository: String
     val developerList: String
     val developerRole: String
+    /** 贡献者名单（自动从 PR / 提交里收集）。 */
+    val contributorsTitle: String
+    val contributorsEmpty: String
+    val contributorsCommits: String
+    val contributorsViewAll: String
     // 存储
     val storageTitle: String
     val storageCache: String
@@ -384,6 +389,10 @@ private object ZhStrings : LocalizedStrings {
     override val sourceRepository = "项目地址"
     override val developerList = "开发人员名单"
     override val developerRole = "开发者"
+    override val contributorsTitle = "贡献者名单"
+    override val contributorsEmpty = "还没有其他贡献者，欢迎在 GitHub 提 PR"
+    override val contributorsCommits = "次提交"
+    override val contributorsViewAll = "在 GitHub 查看全部"
     override val storageTitle = "存储空间"
     override val storageCache = "缓存"
     override val storageData = "数据"
@@ -576,6 +585,10 @@ private object EnStrings : LocalizedStrings {
     override val sourceRepository = "Source repository"
     override val developerList = "Developers"
     override val developerRole = "Developer"
+    override val contributorsTitle = "Contributors"
+    override val contributorsEmpty = "No contributors yet — PRs are welcome"
+    override val contributorsCommits = "commits"
+    override val contributorsViewAll = "View all on GitHub"
     override val storageTitle = "Storage"
     override val storageCache = "Cache"
     override val storageData = "Data"

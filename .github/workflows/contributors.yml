@@ -1,0 +1,44 @@
+name: Contributors
+
+# 有人往 main 推东西（含 PR 合并）、或每周一次，重新生成贡献者名单并提交回去。
+# 客户端「关于」页会读这份文件；打包时也会把它塞进 APK。
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'contributors.json'
+  schedule:
+    # 每周一 03:00 UTC，兜住"PR 提了但没合并"的人
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: contributors
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ci]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collect contributors from PRs and commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/collect_contributors.py --repo "$GITHUB_REPOSITORY" --token "$GH_TOKEN"
+
+      - name: Commit when the list changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add contributors.json
+          if git diff --cached --quiet; then
+            echo "名单没有变化，不提交"
+            exit 0
+          fi
+          git commit -m "chore: 更新贡献者名单 [skip ci]"
+          git push

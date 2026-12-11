@@ -21,6 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +53,8 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import com.wearbuddy.nxym.BuildConfig
 import com.wearbuddy.nxym.R
+import com.wearbuddy.nxym.data.Contributor
+import com.wearbuddy.nxym.data.ContributorList
 import com.wearbuddy.nxym.presentation.LocalStrings
 import com.wearbuddy.nxym.presentation.plus
 import com.wearbuddy.nxym.presentation.rememberCopyText
@@ -67,6 +71,13 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val uriHandler = LocalUriHandler.current
     val copy = rememberCopyText()
     val repository = "https://github.com/${BuildConfig.UPDATE_REPOSITORY}"
+
+    // 名单三级来源：GitHub → 本地缓存 → APK 内置。拉取失败就停在缓存，不打扰用户。
+    val contributors by produceState(initialValue = ContributorList.cached(context), context) {
+        val latest = ContributorList.refresh(context)
+        if (latest != null) value = latest
+    }
+    val authorName = contributors.author?.displayName.orEmpty().ifBlank { "柠檬昼" }
 
     ScreenScaffold(
         scrollState = listState,
@@ -169,12 +180,117 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                             modifier = Modifier.size(34.dp).clip(CircleShape)
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("柠檬昼", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                            Text(s.developerRole, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(authorName, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                contributors.author?.login?.let { "@$it" } ?: s.developerRole,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
             }
+
+            // 贡献者：所有提过 PR / 推过代码的人，由仓库里的 contributors.json 自动维护。
+            // 手表屏幕小，只铺前 20 位，其余点底部链接去 GitHub 看。
+            item(key = "contributors-header") {
+                ListHeader {
+                    Text(
+                        buildString {
+                            append(s.contributorsTitle)
+                            if (contributors.people.isNotEmpty()) append("（${contributors.people.size}）")
+                        }
+                    )
+                }
+            }
+            if (contributors.people.isEmpty()) {
+                item(key = "contributors-empty") {
+                    Text(
+                        s.contributorsEmpty,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
+                    )
+                }
+            } else {
+                contributors.people.take(20).forEach { person ->
+                    item(key = "contributor-${person.login}") {
+                        Card(
+                            onClick = { runCatching { uriHandler.openUri(person.url) } },
+                            modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                            transformation = SurfaceTransformation(transformation),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                        ) {
+                            ContributorRow(person = person, commitsLabel = s.contributorsCommits)
+                        }
+                    }
+                }
+                item(key = "contributors-all") {
+                    Text(
+                        s.contributorsViewAll,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .combinedClickable(
+                                onClick = {
+                                    runCatching { uriHandler.openUri("$repository/graphs/contributors") }
+                                },
+                                onLongClick = { copy("$repository/graphs/contributors") },
+                                onLongClickLabel = s.copyTextLabel
+                            ),
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodySmall.copy(textDecoration = TextDecoration.Underline)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 一位贡献者：首字圆形头像 + 昵称 + @login 与提交数。
+ * 不用网络头像——手表上加载图片既慢又费电，首字母已经够认人。
+ */
+@Composable
+private fun ContributorRow(person: Contributor, commitsLabel: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                person.initial,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+            Text(
+                person.displayName,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                buildString {
+                    append("@${person.login}")
+                    if (person.commits > 0) append(" · ${person.commits} $commitsLabel")
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

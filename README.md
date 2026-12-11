@@ -104,24 +104,47 @@ HarmonyOS 模式参考 WearOS 工具箱的做法，内置了一个精简 ADB 客
 
 ## 后续发布
 
-维护者可以在本机登录 GitHub CLI 后运行 `scripts/publish-release.ps1 -Tag v版本号`。也可通过 GitHub Actions 自动构建：配置以下加密 Secrets，更新版本号及
-`docs/releases/版本号.md`，然后推送相应的 `v版本号` 标签：
-
-- `ANDROID_KEYSTORE_BASE64`：原正式版 JKS 文件的 Base64。
-- `ANDROID_STORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。
-
-工作流会测试并构建正式 APK、生成 SHA-256 校验文件，再发布 Release。签名必须始终与最初版本一致。
-更新源在 `wear/build.gradle.kts` 的 `UPDATE_REPOSITORY` 中配置，当前为 `huanzhanYS/Wearbuddy`；
-Fork 后请修改为自己的仓库。
-
-发布流程与应用内检查更新完全对应：
+**推送 `main` 即发版**，不需要本地打包、也不需要手动打标签：
 
 1. 改 `wear/build.gradle.kts` 的 `versionCode` / `versionName`；
-2. 新增 `docs/releases/版本号.md` 说明；
-3. 推送 `v版本号` 标签，工作流用 Secrets 中的密钥签名、跑单测、生成
-   `Wearbuddy-v版本号-release.apk` 与 `SHA256SUMS` 并发布；
-4. 应用读取 `releases/latest` 的 `tag_name`、资产名、`digest`（SHA-256）与大小，
-   下载后再校验包名、`versionCode` 和签名证书是否与本机一致，一致才交给系统安装。
+2. 新增 `docs/releases/版本号.md`（没有就用简短模板）；
+3. `git push origin main`。
+
+`.github/workflows/release.yml` 会跑单测、用 Secrets 里的密钥签名打包、
+生成 `SHA256SUMS`，读取 `versionName` 生成 `v版本号` 标签并创建或覆盖 Release。
+同版本重复推送会**覆盖**该 Release 的资产（适合改了代码忘升版本的情况），
+标题、说明与 `--latest` 一起更新。
+
+需要配置的加密 Secrets：
+
+- `ANDROID_KEYSTORE_BASE64`：正式版 JKS 的 Base64；
+- `ANDROID_STORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。
+
+签名必须始终与最初版本一致，否则老用户无法覆盖安装。
+更新源在 `wear/build.gradle.kts` 的 `UPDATE_REPOSITORY` 中配置，当前为 `huanzhanYS/Wearbuddy`；
+Fork 后请改成自己的仓库（名单地址与更新检查都会跟着变）。
+
+### 贡献者名单
+
+`contributors.json` 由 `.github/workflows/contributors.yml` 自动维护：每次推送 `main`
+（含 PR 合入）和每周一都会调 GitHub API，把**所有提过 PR 的人**和**推过代码的人**合并、
+去掉机器人、按 PR 数与提交数排序，变化时以 `[skip ci]` 提交回去。
+
+本地也可以手动跑：
+
+```bash
+GH_TOKEN=$(gh auth token) python scripts/collect_contributors.py --repo huanzhanYS/Wearbuddy
+```
+
+这份文件会：
+
+- 在打包时拷进 APK 的 `assets/`，断网也能看到名单；
+- 被客户端启动时从 `raw.githubusercontent.com` 拉取最新版并缓存；
+- 显示在「我的 → 关于 → 贡献者名单」，作者单独一张卡，其余按贡献排序，
+  手表上最多铺 20 位，底部链接到 GitHub 贡献者页。
+
+发布流程与应用内检查更新完全对应：应用读 `releases/latest` 的 `tag_name`、资产名、
+`digest`（SHA-256）与大小，下载后校验包名、`versionCode` 和签名证书，一致才交给系统安装。
 
 手动发布等价于：`python scripts/prepare_release.py --tag v版本号` 之后
 `gh release create v版本号 dist/Wearbuddy-v版本号-release.apk dist/SHA256SUMS --notes-file docs/releases/版本号.md --latest`。
