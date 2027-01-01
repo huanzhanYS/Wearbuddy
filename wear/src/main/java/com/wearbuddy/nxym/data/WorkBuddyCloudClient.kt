@@ -28,11 +28,25 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class WorkBuddyCloudClient(private val settings: CloudSettings) {
 
+    private val sourceDeviceId = settings.selectedDeviceId
+
+    data class PairedComputer(val id: String, val name: String, val online: Boolean, val remoteAllowed: Boolean)
+
+    internal fun saveScheduledTask(id: String?, body: JSONObject) {
+        toolMutation(if (id == null) "POST" else "PUT", SCHEDULES + (id?.let { "/${segment(it)}" } ?: ""), body)
+    }
+
+    fun listComputers(): List<PairedComputer> {
+        val data = callEnvelope("GET", "/console/as/conversation-sync/devices/online", null)
+            ?: error("电脑列表响应为空")
+        return parsePairedComputers(data)
+    }
+
     /** 刚上传文件的原始字节，供随后的 prompt 内联图片用（只留最近几个）。 */
-    private val uploadCache = object : LinkedHashMap<String, ByteArray>(4, 0.75f, true) {
+    private val uploadCache = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, ByteArray>(4, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean =
             size > MAX_CACHED_UPLOADS
-    }
+    })
 
     data class Session(
         val conversationId: String,
@@ -52,13 +66,14 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         val session: Session? = null,
         val model: String? = null,
         val artifacts: List<Artifact> = emptyList(),
-        val ask: AskQuestion? = null
+        val ask: AskQuestion? = null,
+        val revision: String? = null
     )
 
     // ---------- 登录态 ----------
 
     fun probe(): Boolean = runCatching {
-        callEnvelope("GET", "/console/as/conversations/?type=cloud&page=1&size=1", null)
+        fetchAccountProfile()
     }.getOrNull() != null
 
     data class AccountProfile(val nickname: String, val avatarUrl: String)
@@ -156,7 +171,7 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
     /** 查会话详情（轮询用）。 */
     fun getConversation(id: String): RemoteConversation? {
         val data = callEnvelope("GET", "/console/as/conversations/${enc(id)}", null) ?: return null
-        return parseConversation(data, data.toString())
+        return parseConversation(data.optJSONObject("conversation") ?: data, data.toString())
     }
 
     /** 会话列表（云上模式）。 */
@@ -168,8 +183,9 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         }
         val origins = URLEncoder.encode(CONVERSATION_ORIGINS, "UTF-8")
         val titleFilter = if (title.isBlank()) "" else "&title=${enc(title)}"
-        val path = "/console/as/conversations/?type=cloud&page=1&size=$size" +
+        val path = if (sourceDeviceId.isBlank()) "/console/as/conversations/?type=cloud&page=1&size=$size" +
             "&conversationOrigin=$origins&sort=$sort$titleFilter"
+        else "/console/as/conversations/?type=local&deviceId=${enc(sourceDeviceId)}&page=1&size=$size&ignoreEntId=true&includeOnlineFlag=true&sort=$sort$titleFilter"
         val data = callEnvelope("GET", path, null) ?: return emptyList()
         val array = data.optJSONArray("conversations") ?: return emptyList()
         return (0 until array.length()).mapNotNull { i -> parseConversation(array.optJSONObject(i)) }
@@ -189,6 +205,60 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             "/console/as/conversations/${enc(id)}/delete",
             JSONObject().put("id", id)
         )
+    }
+
+    /** 官方会话置顶 / 取消置顶接口（服务端不支持时忽略，配合手表本机置顶状态生效）。 */
+    fun pinConversation(id: String, pinned: Boolean) {
+        val action = if (pinned) "pin" else "unpin"
+        runCatching {
+            callEnvelope("POST", "/console/as/conversations/${enc(id)}/$action", JSONObject().put("id", id))
+        }
+    }
+
+    /**
+     * 分享会话：优先走官方会话分享 / 传播分享接口换取分享链接；
+     * 若当前环境未返回独立分享短链，则整理会话标题与摘要文本用于系统分享和复制。
+     */
+    fun shareConversation(id: String, title: String, cachedMessages: List<ChatMessage> = emptyList()): String {
+        val messages = loadHistory(id).ifEmpty { cachedMessages }
+            .filter { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }
+        check(messages.isNotEmpty()) { "请先加载完整对话，再分享" }
+        val conversation = JSONArray()
+        messages.forEachIndexed { index, message ->
+            val content = JSONArray().put(JSONObject().put("type", "text").put("text", message.text))
+            message.attachments.filter { it.mimeType?.startsWith("image/") == true }.forEach { image ->
+                val bytes = downloadArtifact(image, id)
+                content.put(JSONObject().put("type", "image").put("mimeType", image.mimeType)
+                    .put("data", Base64.getEncoder().encodeToString(bytes)))
+            }
+            conversation.put(JSONObject().put("id", "message-$index")
+                .put("messageType", if (message.role == ChatRole.USER) "user" else "assistant").put("content", content))
+        }
+        val prepared = callEnvelope("POST", "/v2/as/tasks/share/prepare", JSONObject()
+            .put("name", title).put("source", if (sourceDeviceId.isBlank()) "cloud" else "local").put("sourceId", id))
+            ?: error("服务器未返回分享凭据")
+        val prepareId = prepared.optString("prepareId")
+        if (prepareId.isBlank()) return extractShareUrl(prepared) ?: error("服务器未返回分享链接")
+        try {
+            val confirmed = callEnvelope("POST", "/v2/as/tasks/share/confirm/${enc(prepareId)}", JSONObject()
+                .put("name", title).put("conversationData", conversation).put("config", JSONObject().put("isPermanent", true)))
+            return extractShareUrl(confirmed) ?: error("服务器未生成对话分享链接")
+        } catch (error: Exception) {
+            runCatching { callEnvelope("POST", "/v2/as/tasks/share/cancel/${enc(prepareId)}", JSONObject()) }
+            throw error
+        }
+    }
+
+    private fun extractShareUrl(data: JSONObject?): String? {
+        if (data == null) return null
+        sequenceOf("shareUrl", "share_url", "url", "link").forEach { key ->
+            val raw = data.optString(key).trim()
+            if (raw.startsWith("https://") || raw.startsWith("http://")) return raw
+        }
+        val code = sequenceOf("shareCode", "share_code", "code")
+            .map { data.optString(it).trim() }
+            .firstOrNull { it.isNotBlank() && it != "null" }
+        return code?.let { "${base()}/app/share/detail?shareCode=${enc(it)}" }
     }
 
     /** 已授权 Agent（对应 Web 端专家列表的 granted 接口）。 */
@@ -296,9 +366,10 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
     }
 
     /** History replay shares the prompt connection, so live updates cannot be stolen by a second reader. */
-    fun loadHistory(id: String): List<ChatMessage> = linkOf(id).snapshot().messages
+    fun loadHistory(id: String, session: Session? = null): List<ChatMessage> = linkOf(id, session).snapshot().messages
 
     internal var onStreamChanged: ((String, AcpSnapshot) -> Unit)? = null
+    internal var batchStreamUpdates: () -> Boolean = { false }
 
     internal fun streamSnapshot(id: String): AcpSnapshot? = links[id]?.takeIf { it.alive }?.snapshot()
 
@@ -316,7 +387,7 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             val sandboxPath = bytes?.let {
                 runCatching { uploadToSandbox(loaded, a.name, it) }.getOrNull()
             }
-            val block = if (sandboxPath != null && bytes != null) {
+            val block = if (sandboxPath != null) {
                 sandboxPaths += a.name to sandboxPath
                 resourceLinkBlock(a, bytes.size, sandboxPath, model)
             } else {
@@ -352,7 +423,7 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             .put("mcpServers", JSONArray())
             .put("prompt", blocks)
             .put("_meta", JSONObject().put("codebuddy.ai", meta))
-        link.beginTurn(text)
+        link.beginTurn(text, attachments)
         link.rpc(ACP_PROMPT, params, PROMPT_READ_TIMEOUT)
     }
 
@@ -442,7 +513,7 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
     }
 
     private fun inlineBytes(artifact: Artifact): ByteArray? =
-        uploadCache[artifact.uri] ?: runCatching { downloadArtifact(artifact) }.getOrNull()
+        runCatching { downloadArtifact(artifact) }.getOrNull()
 
     /** 设定本会话实际使用的大模型（只对同一条连接上跑的 agent 生效）。 */
     fun setModel(session: Session, modelId: String) {
@@ -475,15 +546,11 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         when {
             question.rpcId != null -> link.replyToServer(question.rpcId, "result", question.rpcOutcome(picks))
             picks == null -> cancelTurn(session)
-            requestId == null -> {
-                sendPrompt(session, answer)
-                return
-            }
             else -> link.rpc(
                 ACP_RESOLVE_INTERRUPTION,
                 JSONObject()
                     .put("sessionId", link.session.sessionId)
-                    .put("toolCallId", requestId)
+                    .put("toolCallId", checkNotNull(requestId))
                     .put("decision", "allow")
                     .put("answers", question.answers(picks))
             )
@@ -693,6 +760,10 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         java.util.UUID.randomUUID().toString().replace("-", "").take(7)
 
     fun downloadArtifact(artifact: Artifact, conversationId: String? = null): ByteArray {
+        uploadCache[artifact.uri]?.let { return it }
+        if (artifact.uri.startsWith("data:image/") && ";base64," in artifact.uri) {
+            return Base64.getDecoder().decode(artifact.uri.substringAfter(";base64,"))
+        }
         val path = ArtifactKeys.sandboxPath(artifact.uri)
         if (path != null) {
             require(!conversationId.isNullOrBlank()) { "读取沙箱产物需要所属会话" }
@@ -835,6 +906,9 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             connectTimeout = CONNECT_TIMEOUT
             readTimeout = READ_TIMEOUT
             settings.cookies.header(url)?.let { setRequestProperty("Cookie", it) }
+            if (URL(url).host == URL(base()).host && settings.accessToken.isNotBlank()) {
+                setRequestProperty("Authorization", "Bearer ${settings.accessToken}")
+            }
             setRequestProperty("User-Agent", settings.userAgent)
             setRequestProperty("Referer", base() + "/app")
             setRequestProperty("Accept", if (json) "application/json, text/plain, */*" else "*/*")
@@ -895,12 +969,23 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
 
         internal fun snapshot(): AcpSnapshot = events.snapshot()
 
-        internal fun beginTurn(text: String) {
-            events.beginTurn(text)
+        internal fun beginTurn(text: String, attachments: List<Artifact>) {
+            events.beginTurn(text, attachments)
             publish()
         }
 
-        internal fun publish() {
+        private val publicationPending = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        internal fun publish(batch: Boolean = false) {
+            if (batch && batchStreamUpdates() && !events.hasUrgentUpdate()) {
+                if (publicationPending.compareAndSet(false, true)) {
+                    runCatching { publicationExecutor.schedule({
+                        publicationPending.set(false)
+                        publish()
+                    }, 100, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                }
+                return
+            }
             if (!replaying && alive && links[session.conversationId] === this) {
                 onStreamChanged?.invoke(session.conversationId, events.snapshot())
             }
@@ -918,7 +1003,7 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
                 request.done.countDown()
             } else if (root.has("id")) {
                 acceptServerRequest(root)
-            } else if (events.accept(root, replaying)) publish()
+            } else if (events.accept(root, replaying)) publish(batch = true)
             lastUsedAt = System.currentTimeMillis()
         }
 
@@ -948,12 +1033,13 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         }
 
         internal fun replyToServer(id: Any, field: String, payload: JSONObject) {
-            if (!alive) throw IOException("ACP 连接已关闭")
-            postPayload(
-                url, bearer, connectionId, sessionToken,
-                JSONObject().put("jsonrpc", "2.0").put("id", id).put(field, payload),
-                READ_TIMEOUT, "server response", ::receive
-            )
+            withActiveOperation {
+                postPayload(
+                    url, bearer, connectionId, sessionToken,
+                    JSONObject().put("jsonrpc", "2.0").put("id", id).put(field, payload),
+                    READ_TIMEOUT, "server response", ::receive
+                )
+            }
         }
 
         internal fun recordAskAnswer(question: AskQuestion, answer: String, messageIndex: Int) {
@@ -976,32 +1062,48 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             private set
 
         val alive: Boolean get() = !closed
+        private var activeOperations = 0
+
+        private inline fun withActiveOperation(block: () -> Unit) {
+            synchronized(this) {
+                if (!alive) throw IOException("ACP 连接已关闭")
+                activeOperations++
+            }
+            try { block() } finally { synchronized(this) { activeOperations-- } }
+        }
+
+        @Synchronized internal fun closeIfIdle(): Boolean {
+            if (activeOperations != 0 || pending.isNotEmpty()) return false
+            close()
+            return true
+        }
 
         fun rpc(method: String, params: JSONObject, timeoutMs: Int = READ_TIMEOUT) {
-            if (!alive) throw IOException("ACP 连接已关闭")
-            if (method == ACP_CANCEL) {
-                postRpc(url, bearer, connectionId, sessionToken, method, params, timeoutMs, null, ::receive)
-                return
-            }
-            val id = requestSeq.incrementAndGet()
-            val request = PendingRpc(method)
-            pending[id] = request
-            try {
-                postRpc(url, bearer, connectionId, sessionToken, method, params, timeoutMs, id, ::receive)
-                if (!request.done.await(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                    throw java.net.SocketTimeoutException("ACP $method 等待响应超时")
+            withActiveOperation {
+                if (method == ACP_CANCEL) {
+                    postRpc(url, bearer, connectionId, sessionToken, method, params, timeoutMs, null, ::receive)
+                    return
                 }
-                request.response?.optJSONObject("error")?.let {
-                    throw IllegalStateException(it.optString("message").ifBlank { "ACP $method 失败" })
+                val id = requestSeq.incrementAndGet()
+                val request = PendingRpc(method)
+                pending[id] = request
+                try {
+                    postRpc(url, bearer, connectionId, sessionToken, method, params, timeoutMs, id, ::receive)
+                    if (!request.done.await(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        throw java.net.SocketTimeoutException("ACP $method 等待响应超时")
+                    }
+                    request.response?.optJSONObject("error")?.let {
+                        throw IllegalStateException(it.optString("message").ifBlank { "ACP $method 失败" })
+                    }
+                    if (request.response == null) throw IOException("ACP 连接已断开")
+                    lastUsedAt = System.currentTimeMillis()
+                } catch (failure: IOException) {
+                    // The server may have accepted the prompt. Only drop this exact transport.
+                    close()
+                    throw failure
+                } finally {
+                    pending.remove(id)
                 }
-                if (request.response == null) throw IOException("ACP 连接已断开")
-                lastUsedAt = System.currentTimeMillis()
-            } catch (failure: IOException) {
-                // The server may have accepted the prompt. Only drop this exact transport.
-                close()
-                throw failure
-            } finally {
-                pending.remove(id)
             }
         }
 
@@ -1019,6 +1121,7 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
 
     private val links = java.util.concurrent.ConcurrentHashMap<String, AcpLink>()
     private val serverReplyExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val publicationExecutor = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
     @Volatile private var linksClosed = false
 
     @Synchronized private fun linkOf(id: String, initial: Session? = null): AcpLink {
@@ -1050,6 +1153,19 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
         links.values.forEach { it.close() }
         links.clear()
         serverReplyExecutor.shutdown()
+        publicationExecutor.shutdownNow()
+    }
+
+    /** Release idle transports without cancelling an in-flight user command. */
+    internal fun releaseLinksExcept(retain: Set<String>) {
+        links.forEach { (id, link) ->
+            if (id !in retain && link.closeIfIdle()) links.remove(id, link)
+        }
+    }
+
+    internal fun releaseLink(id: String) {
+        val link = links[id] ?: return
+        if (link.closeIfIdle()) links.remove(id, link)
     }
 
     fun trimLinks(maxIdleMs: Long) {
@@ -1198,7 +1314,9 @@ class WorkBuddyCloudClient(private val settings: CloudSettings) {
             ).firstOrNull { it.isNotBlank() },
             session = parseSession(id, session),
             artifacts = artifactsOf(raw),
-            ask = askOf(o, status)
+            ask = askOf(o, status),
+            revision = sequenceOf("updatedAt", "updated_at", "updateTime").map { o.optString(it) }
+                .firstOrNull { it.isNotBlank() && it != "null" }
         )
     }
 

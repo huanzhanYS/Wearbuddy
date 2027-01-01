@@ -6,30 +6,65 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
+import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.Dialog
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import com.wearbuddy.nxym.data.AskOption
 import com.wearbuddy.nxym.data.AskPick
 import com.wearbuddy.nxym.data.AskQuestion
 import com.wearbuddy.nxym.presentation.LocalStrings
 import com.wearbuddy.nxym.presentation.rememberClickHaptic
+
+@Composable
+internal fun AskDialog(
+    ask: AskQuestion,
+    visible: Boolean,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (Map<String, AskPick>?) -> Unit
+) {
+    Dialog(visible = visible, onDismissRequest = onDismiss) {
+        val scroll = rememberScrollState()
+        val rotaryFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { rotaryFocus.requestFocus() }
+        ScreenScaffold(scrollState = scroll, contentPadding = PaddingValues(0.dp)) {
+            Column(
+                Modifier.fillMaxSize()
+                    .rotaryScrollable(RotaryScrollableDefaults.behavior(scroll), rotaryFocus)
+                    .verticalScroll(scroll)
+                    .padding(start = 15.dp, end = 15.dp, top = 26.dp, bottom = 26.dp)
+            ) {
+                AskCard(ask, busy, onSubmit)
+            }
+        }
+    }
+}
 
 @Composable
 internal fun AskCard(
@@ -110,7 +145,10 @@ internal fun AskCard(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
                 transformation = null
-            ) { Text(s.askConfirm, style = MaterialTheme.typography.labelSmall) }
+            ) {
+                Text(s.askConfirm, Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelSmall)
+            }
             FilledTonalButton(
                 onClick = {
                     haptic()
@@ -120,7 +158,10 @@ internal fun AskCard(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
                 transformation = null
-            ) { Text(s.cancel, style = MaterialTheme.typography.labelSmall) }
+            ) {
+                Text(s.cancel, Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }

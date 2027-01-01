@@ -21,6 +21,7 @@ data class UsageSnapshot(
     val used: Double get() = (total - left).coerceAtLeast(0.0)
 }
 
+
 /**
  * 积分包在列表里的 key：同一个订阅的多个资源包经常同名同额度，
  * 只用 name + total（或只用 name）会撞 key，LazyColumn 会直接抛异常闪退，

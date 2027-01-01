@@ -1,5 +1,7 @@
 package com.wearbuddy.nxym.presentation.screens
 
+import com.wearbuddy.nxym.presentation.collectAsScreenState
+
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -27,9 +28,6 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
-import androidx.wear.compose.material3.SurfaceTransformation
-import androidx.wear.compose.material3.lazy.rememberTransformationSpec
-import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.Icon
@@ -43,8 +41,10 @@ import com.wearbuddy.nxym.presentation.copyOnLongPress
 import com.wearbuddy.nxym.presentation.isHtml
 import com.wearbuddy.nxym.presentation.openHtmlPreview
 import com.wearbuddy.nxym.data.Artifact
+import com.wearbuddy.nxym.presentation.BackEdgeButton
 import com.wearbuddy.nxym.presentation.EmptyHint
 import com.wearbuddy.nxym.presentation.LocalStrings
+import com.wearbuddy.nxym.presentation.MarkdownText
 import com.wearbuddy.nxym.presentation.plus
 import com.wearbuddy.nxym.presentation.rememberClickHaptic
 import com.wearbuddy.nxym.vm.AppViewModel
@@ -55,10 +55,9 @@ import kotlinx.coroutines.withContext
 /** 产物中心（覆盖页）：汇总所有任务产出的文件，可直接预览或重新下载。 */
 @Composable
 fun ArtifactsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
-    val state by actions.ui.collectAsState()
+    val state by actions.ui.collectAsScreenState()
     val s = LocalStrings.current
     val listState = rememberTransformingLazyColumnState()
-    val transformation = rememberTransformationSpec()
 
     val files = remember(state.tasks) {
         val seen = HashSet<Pair<String, String>>()
@@ -69,7 +68,12 @@ fun ArtifactsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
         }
     }
 
-    ScreenScaffold(scrollState = listState, modifier = modifier) { padding ->
+    ScreenScaffold(
+        scrollState = listState,
+        modifier = modifier,
+        contentPadding = PaddingValues(0.dp),
+        edgeButton = { BackEdgeButton(actions::closeOverlay) }
+    ) { padding ->
         TransformingLazyColumn(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -77,7 +81,7 @@ fun ArtifactsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                 start = 14.dp,
                 end = 14.dp,
                 top = 26.dp,
-                bottom = 40.dp
+                bottom = 8.dp
             )
         ) {
             item {
@@ -99,8 +103,7 @@ fun ArtifactsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                         taskId = taskId,
                         file = file,
                         preview = state.artifactPreviews[com.wearbuddy.nxym.vm.artifactPreviewKey(taskId, file.uri)],
-                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                        transformation = SurfaceTransformation(transformation)
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
@@ -114,8 +117,7 @@ internal fun ArtifactRow(
     taskId: String,
     file: Artifact,
     preview: ArtifactPreview?,
-    modifier: Modifier = Modifier,
-    transformation: androidx.wear.compose.material3.SurfaceTransformation? = null
+    modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
     val haptic = rememberClickHaptic()
@@ -146,9 +148,9 @@ internal fun ArtifactRow(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) openArtifact()
-        else android.widget.Toast.makeText(context,
+        else actions.showToast(
             if (com.wearbuddy.nxym.data.CloudSettings(context).language == "zh") "需要存储权限才能保存到公共 Download 文件夹" else
-                "Storage permission is needed to save to Download", android.widget.Toast.LENGTH_LONG).show()
+                "Storage permission is needed to save to Download")
     }
     Card(
         onClick = {
@@ -159,7 +161,6 @@ internal fun ArtifactRow(
         onLongClick = { copy(file.name) },
         onLongClickLabel = s.copyTextLabel,
         modifier = modifier.heightIn(min = 48.dp),
-        transformation = transformation,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),
@@ -200,7 +201,15 @@ internal fun ArtifactRow(
         }
         if (expanded && preview?.text != null) {
             Spacer(Modifier.size(6.dp))
-            Text(preview.text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.copyOnLongPress(preview.text))
+            if (file.name.endsWith(".md", ignoreCase = true)) {
+                MarkdownText(
+                    markdown = preview.text,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.copyOnLongPress(preview.text)
+                )
+            } else {
+                Text(preview.text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.copyOnLongPress(preview.text))
+            }
         }
         if (expanded && preview?.localPath != null && preview.text == null) {
             ArtifactImage(preview.localPath, file.name)

@@ -21,14 +21,13 @@ android {
 
     defaultConfig {
         applicationId = "com.wearbuddy.nxym"
-        // 派生产品的更新源：Fork 后请改成自己的 GitHub 仓库（owner/repo）。
         buildConfigField("String", "UPDATE_REPOSITORY", "\"huanzhanYS/Wearbuddy\"")
         // Android 8.0 = API 26
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 34
-        versionName = "1.0.0.16"
+        versionCode = 35
+        versionName = "1.0.0.17"
     }
 
     // Release 专用签名：手表侧载与覆盖升级需要固定签名
@@ -72,20 +71,6 @@ android {
     }
 }
 
-// 仓库根的 contributors.json 打进 assets：APK 自带一份名单，断网也能显示。
-// 名单由 .github/workflows/contributors.yml 自动生成并提交，客户端启动后再尝试拉最新。
-// 注意：assets.srcDir 不接受 Provider（AGP 判断不了它是生成目录还是静态目录），
-// 所以这里用解析好的 File，让 Copy 任务写到同一个位置。
-val contributorsDir = layout.buildDirectory.dir("generated/contributors").get().asFile
-val contributorsAsset = tasks.register<Copy>("contributorsAsset") {
-    val source = rootProject.file("contributors.json")
-    onlyIf { source.exists() }
-    from(source)
-    into(contributorsDir)
-}
-android.sourceSets.getByName("main").assets.srcDir(contributorsDir)
-tasks.named("preBuild") { dependsOn(contributorsAsset) }
-
 dependencies {
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")
@@ -103,6 +88,7 @@ dependencies {
     implementation(libs.androidx.watchface.complications.data.source.ktx)
     implementation(libs.androidx.wear.tooling.preview)
     implementation(libs.compose.material3)
+    implementation("androidx.compose.material3:material3:1.5.0")
     implementation("androidx.wear:wear-input:1.2.0")
     implementation(libs.compose.ui.tooling)
     implementation(libs.guava)
@@ -111,7 +97,7 @@ dependencies {
     implementation(libs.material.icons.extended)
     // viewModel() 组合函数
     implementation(libs.androidx.lifecycle.viewmodel.compose)
-    // Shizuku：上传文件时可用 shell 权限读取受限目录（未安装时自动降级）
+    // Shizuku：静默安装与读取受限目录（未安装时自动降级）
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
     // 登录页「扫码登录」：纯 Java 的二维码编码，只用 core，不引 android 端
@@ -125,3 +111,17 @@ dependencies {
     debugImplementation(libs.androidx.tiles.renderer)
     debugImplementation(libs.androidx.tiles.tooling)
 }
+
+// 仓库根的 contributors.json 打进 assets：APK 自带一份名单，断网也能显示。
+// 名单由 .github/workflows/contributors.yml 自动生成并提交，客户端启动后再尝试拉最新。
+// 注意：assets.srcDir 不接受 Provider（AGP 判断不了它是生成目录还是静态目录），
+// 所以这里用解析好的 File，让 Copy 任务写到同一个位置。
+val contributorsDir = layout.buildDirectory.dir("generated/contributors").get().asFile
+val contributorsAsset = tasks.register<Copy>("contributorsAsset") {
+    val source = rootProject.file("contributors.json")
+    onlyIf { source.exists() }
+    from(source)
+    into(contributorsDir)
+}
+android.sourceSets.getByName("main").assets.srcDir(contributorsDir)
+tasks.named("preBuild") { dependsOn(contributorsAsset) }

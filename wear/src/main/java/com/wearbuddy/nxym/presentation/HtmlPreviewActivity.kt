@@ -58,6 +58,9 @@ internal fun openHtmlInBrowser(context: Context, path: String, remote: String?) 
 class HtmlPreviewActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView).hide(
+            androidx.core.view.WindowInsetsCompat.Type.systemBars())
         val path = intent.getStringExtra("path") ?: return finish()
         val file = File(path).canonicalFile
         if (!file.toPath().startsWith(File(filesDir, "artifacts").canonicalFile.toPath()) || !file.isFile) return finish()
@@ -90,15 +93,7 @@ class HtmlPreviewActivity : ComponentActivity() {
                     webView.loadDataWithBaseURL("https://preview.wearbuddy.invalid/", html!!, "text/html", "UTF-8", null)
                 }
                 DisposableEffect(webView) { onDispose { webView.destroy() } }
-                Column(Modifier.fillMaxSize().padding(top = 22.dp, bottom = 12.dp)) {
-                    Text(intent.getStringExtra("title").orEmpty(), maxLines = 1,
-                        style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 32.dp))
-                    if (html == null) CircularProgressIndicator()
-                    AndroidView(factory = { webView }, modifier = Modifier.weight(1f).fillMaxWidth())
-                    TextButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (settings.language == "zh") "返回" else "Back")
-                    }
-                }
+                AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
             }
         }
     }

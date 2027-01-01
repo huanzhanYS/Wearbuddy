@@ -22,7 +22,9 @@ import androidx.wear.compose.material3.MaterialTheme
 @Composable
 internal fun DownloadProgressBar(progress: Float, modifier: Modifier = Modifier) {
     val fraction = progress.coerceIn(0f, 1f)
-    val animated by animateFloatAsState(fraction, tween(180), label = "download-progress")
+    val animated by animateFloatAsState(fraction,
+        if (androidx.wear.compose.foundation.LocalReduceMotion.current) androidx.compose.animation.core.snap() else tween(180),
+        label = "download-progress")
     Box(modifier.height(6.dp).clip(CircleShape)
         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f) }) {

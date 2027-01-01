@@ -110,3 +110,56 @@ cloud transfer was performed, so the exact cause of a particular account's 404
 and sandbox expiration behavior still require device verification. WOA-specific
 gateway rewriting/header logic also appears in the APK (`0xdfd3b0`, `0x2312eb8`);
 that separate enterprise gateway flow has not been implemented here.
+
+
+## 1.0.21 phone login and device selection
+
+Inspected the public login frontend and the locally installed WorkBuddy 5.13.2
+at the user's request. Local product source was inspected for interoperability;
+no extracted implementation files, account credentials or signing keys are committed.
+
+- Public login build `dd01b83b41ac705a4139f81c6bbf5b72301dce61` uses
+  `/auth-v2/realms/copilot/signin/phone/login`, `phone/sms`, `phone/verify`,
+  and `finalize`. The public client currently calls its state `session_state`
+  and submits `phone` / `sms_code`; Wearbuddy also supports the requested
+  `state_token` / `mobile` / `code` dialect when initialization returns that state.
+- Finalization requests `response_type=token`. Local business credentials and
+  cookies are encrypted with per-profile non-exportable Android Keystore AES-GCM keys.
+  The real account is checked with `/console/accounts`; conversation-list failure
+  cannot invalidate that account check.
+- Desktop `cli/product.json` identifies auth prefix `/plugin`. Its token refresh
+  route is `/v2/plugin/auth/token/refresh`, with `X-Refresh-Token` and
+  `X-Auth-Refresh-Source: plugin`. An unauthenticated probe returned the expected
+  missing-refresh-token error rather than a route-not-found response.
+- `edge-sync/server/index.cjs`, `getOnlineDevices`: GET
+  `/console/as/conversation-sync/devices/online`, read `data.devices`,
+  `deviceId`, `displayName` / `deviceName`, `onlineFlag`, `remoteViewFlag`.
+  Flag 2 disables remote viewing. Phone clients are filtered from the watch picker.
+- `listConversations`: `/console/as/conversations/?type=local&deviceId=...`,
+  with `ignoreEntId=true`. Cloud and selected-computer repositories are rebuilt
+  independently so results from an old source do not populate a new source.
+- Desktop ShareFacade: POST `/v2/as/tasks/share/prepare` with name/source/sourceId,
+  then `/v2/as/tasks/share/confirm/{prepareId}` with name/conversationData/config.
+  Confirmation supplies `shareUrl`. Failed preparation/confirmation does not
+  silently fall back to a text summary. Non-image artifact upload is not implemented.
+
+Validation: JVM tests and signed release compilation; real Oppo OPWW234 upgrade,
+Keystore migration/logout tests (2 passed), and real authenticated device-list retrieval.
+SMS challenge completion, token rotation, computer ACP history/prompt transport and
+WeChat shared-link rendering remain unverified. Initial UI instrumentation was
+interrupted by the watch sleeping; focused composer navigation rerun passed (1 test); logs remain in local build/validation.
+
+
+Additional desktop parity fixes: `SchedulerService` uses `/v2/as/scheduler/tasks`
+and `/v2/as/scheduler/my-tasks/logs` with `{success, data}` envelopes. Structured
+watch schedules map to the official six-field cron schema and preserve the previous
+agent model/connectors when editing. Desktop message center uses `/v2/msg-center/message`.
+The skill market uses `/portal/operation-platform/market/skill/list`; installation
+submits `items[{source:"market", asset_id, version}]` to `/v2/user-asset/skill/install`.
+The desktop `PC_DEVICE_TYPES` set is exactly `local`, `pc`, `desktop`; other clients,
+including phones and cloud instances, are excluded from the computer picker.
+See `desktop-feature-audit.md` for capability limits and outstanding desktop extensions.
+
+Final validation: 58 JVM tests passed. All five ConversationFlowTest cases plus two AccountIsolationTest cases passed on Oppo OPWW234 (7 instrumented tests). Signed release was upgraded and cold-started on that watch.
+
+Real-device computer-history check: the cloud ACP/session path cannot replay desktop history. The watch now reports this explicitly and stops automatic retry for that source; creating a cloud conversation while a computer is selected is prevented. Desktop history/reply requires a separate peer transport and is not implemented.

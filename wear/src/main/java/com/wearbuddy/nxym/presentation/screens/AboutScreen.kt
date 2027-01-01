@@ -5,8 +5,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,7 +24,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,7 +41,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Card
@@ -66,8 +72,32 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val appIcon = remember(context) {
         context.packageManager.getApplicationIcon(context.packageName).toBitmap(160, 160).asImageBitmap()
     }
+    var activeAgreement by rememberSaveable { mutableStateOf<AgreementKind?>(null) }
+
+    activeAgreement?.let { kind ->
+        AgreementDetailScreen(
+            kind = kind,
+            onBack = { activeAgreement = null },
+            modifier = modifier
+        )
+        return
+    }
+
     val listState = rememberTransformingLazyColumnState()
     val transformation = rememberTransformationSpec()
+    @Composable
+    fun TransformingLazyColumnItemScope.AboutPanel(
+        plain: Boolean = false,
+        content: @Composable ColumnScope.() -> Unit
+    ) {
+        Card(
+            onClick = {}, modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+            transformation = SurfaceTransformation(transformation),
+            colors = CardDefaults.cardColors(containerColor = if (plain) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainer),
+            contentPadding = if (plain) PaddingValues(0.dp) else PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            content = content
+        )
+    }
     val uriHandler = LocalUriHandler.current
     val copy = rememberCopyText()
     val repository = "https://github.com/${BuildConfig.UPDATE_REPOSITORY}"
@@ -97,41 +127,49 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(6.dp),
             contentPadding = padding + PaddingValues(start = 12.dp, end = 12.dp, top = 26.dp)
         ) {
+            item(key = "about-header") {
+                ListHeader(modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation), transformation = SurfaceTransformation(transformation)) {
+                    Text(s.aboutHeader)
+                }
+            }
             item(key = "app") {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Image(
-                        bitmap = appIcon,
-                        contentDescription = null,
-                        modifier = Modifier.size(64.dp).clip(CircleShape)
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text(s.appName, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-                    Text(BuildConfig.VERSION_NAME, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Normal)
-                    Text(
-                        Build.MODEL,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                AboutPanel(plain = true) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Image(
+                            bitmap = appIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(48.dp).clip(CircleShape)
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            s.appName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            BuildConfig.VERSION_NAME,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            fontWeight = FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            Build.MODEL,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            fontWeight = FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
             item(key = "introduction") {
-                Card(
-                    onClick = {},
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp)
-                        .transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 12.dp)
-                ) {
+                AboutPanel {
                     Text(s.appIntroTitle, style = MaterialTheme.typography.labelMedium, color = Color.White)
                     Spacer(Modifier.height(6.dp))
                     Text(s.appIntro, style = MaterialTheme.typography.bodySmall)
@@ -158,16 +196,12 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 }
             }
             item(key = "developers-header") {
-                ListHeader { Text(s.developerList) }
+                ListHeader(modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation), transformation = SurfaceTransformation(transformation)) {
+                    Text(s.developerList)
+                }
             }
             item(key = "developer") {
-                Card(
-                    onClick = {},
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
-                ) {
+                AboutPanel {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -192,11 +226,10 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     }
                 }
             }
-
             // 贡献者：所有提过 PR / 推过代码的人，由仓库里的 contributors.json 自动维护。
             // 手表屏幕小，只铺前 20 位，其余点底部链接去 GitHub 看。
             item(key = "contributors-header") {
-                ListHeader {
+                ListHeader(modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation), transformation = SurfaceTransformation(transformation)) {
                     Text(
                         buildString {
                             append(s.contributorsTitle)
@@ -217,14 +250,36 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             } else {
                 contributors.people.take(20).forEach { person ->
                     item(key = "contributor-${person.login}") {
-                        Card(
-                            onClick = { runCatching { uriHandler.openUri(person.url) } },
-                            modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                            transformation = SurfaceTransformation(transformation),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
-                        ) {
-                            ContributorRow(person = person, commitsLabel = s.contributorsCommits)
+                        AboutPanel {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().combinedClickable(
+                                    onClick = { runCatching { uriHandler.openUri(person.url) } },
+                                    onLongClick = { copy(person.url) },
+                                    onLongClickLabel = s.copyTextLabel
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                            ) {
+                                ContributorAvatar(person)
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        person.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        buildString {
+                                            append("@${person.login}")
+                                            if (person.commits > 0) append(" · ${person.commits} ${s.contributorsCommits}")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -246,51 +301,36 @@ fun AboutScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     )
                 }
             }
+            item(key = "agreements-header") {
+                ListHeader(modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation), transformation = SurfaceTransformation(transformation)) {
+                    Text(s.agreementsHeader)
+                }
+            }
+            item(key = "agreements-capsules") {
+                AboutPanel(plain = true) { AgreementsSection(onOpenAgreement = { activeAgreement = it }) }
+            }
         }
     }
 }
 
+
 /**
- * 一位贡献者：首字圆形头像 + 昵称 + @login 与提交数。
+ * 一位贡献者的首字圆形头像。
  * 不用网络头像——手表上加载图片既慢又费电，首字母已经够认人。
  */
 @Composable
-private fun ContributorRow(person: Contributor, commitsLabel: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp)
+private fun ContributorAvatar(person: Contributor) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                person.initial,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
-            Text(
-                person.displayName,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                buildString {
-                    append("@${person.login}")
-                    if (person.commits > 0) append(" · ${person.commits} $commitsLabel")
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            person.initial,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
     }
 }

@@ -1,5 +1,7 @@
 package com.wearbuddy.nxym.presentation.screens
 
+import com.wearbuddy.nxym.presentation.collectAsScreenState
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -7,17 +9,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.*
-import androidx.wear.compose.material3.lazy.rememberTransformationSpec
-import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.*
 import com.wearbuddy.nxym.presentation.plus
 import com.wearbuddy.nxym.vm.AppViewModel
 
 @Composable
 fun AccountsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
-    val state by actions.ui.collectAsState()
+    val state by actions.ui.collectAsScreenState()
     val listState = rememberTransformingLazyColumnState()
-    val transformation = rememberTransformationSpec()
     val accounts = actions.savedAccounts()
     val zh = state.language == "zh"
     ScreenScaffold(scrollState = listState, modifier = modifier,
@@ -30,13 +29,12 @@ fun AccountsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
         }) { padding ->
         TransformingLazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
             contentPadding = padding + PaddingValues(horizontal = 12.dp, vertical = 28.dp)) {
-            item { ListHeader(transformation = null) { Text(if (zh) "账号管理" else "Accounts") } }
+            item { ListHeader { Text(if (zh) "账号管理" else "Accounts") } }
             items(accounts, key = { it.profileId }) { account ->
                 val selected = account.profileId == com.wearbuddy.nxym.data.AccountStore.activeId(androidx.compose.ui.platform.LocalContext.current)
                 Button(onClick = { actions.switchAccount(account.profileId) },
                     colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation),
+                    modifier = Modifier.fillMaxWidth(),
                     label = { Text(account.nickname.ifBlank { if (zh) "WorkBuddy 用户" else "WorkBuddy user" }) },
                     secondaryLabel = {
                         val phone = account.accountHint.let { if (it.length >= 7) it.take(3) + "****" + it.takeLast(4) else it }

@@ -21,7 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Input
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -55,7 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
-import androidx.wear.compose.material3.CircularProgressIndicator
+import com.wearbuddy.nxym.presentation.AdaptiveCircularProgressIndicator as CircularProgressIndicator
+import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButtonDefaults
@@ -74,10 +78,11 @@ val LocalHapticsEnabled = staticCompositionLocalOf { true }
 fun rememberCopyText(): (String) -> Unit {
     val context = androidx.compose.ui.platform.LocalContext.current
     val strings = LocalStrings.current
-    return remember(context, strings) { { text: String ->
+    val notify = LocalRoundToast.current
+    return remember(context, strings, notify) { { text: String ->
         val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         clipboard.setPrimaryClip(android.content.ClipData.newPlainText(strings.copyTextLabel, text))
-        android.widget.Toast.makeText(context, strings.copiedText, android.widget.Toast.LENGTH_SHORT).show()
+        notify(strings.copiedText)
     } }
 }
 
@@ -194,7 +199,7 @@ fun SettingRow(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     value: String? = null,
-    transformation: androidx.wear.compose.material3.SurfaceTransformation? = null,
+    transformation: SurfaceTransformation? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
     val haptic = rememberClickHaptic()
@@ -212,21 +217,44 @@ fun SettingRow(
     }
 }
 
-/** 底部输入条：左侧选模型，右侧打开「发消息」输入页。 */
+/** 贴合圆屏底部的 M3e 圆弧形返回按钮，供各子页面复用。 */
+@Composable
+fun BackEdgeButton(onClick: () -> Unit) {
+    val s = LocalStrings.current
+    val haptic = rememberClickHaptic()
+    EdgeButton(onClick = { haptic(); onClick() }) {
+        Icon(
+            Icons.AutoMirrored.Rounded.ArrowBack,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(s.back, maxLines = 1)
+    }
+}
+
+/** 底部输入条：模型、回到最新消息、编辑消息。新会话省略中间的跳转键。 */
 @Composable
 fun InputBar(
     onModelClick: () -> Unit,
     onOpenInput: () -> Unit,
+    onJumpToLatest: (() -> Unit)? = null,
+    atLatest: Boolean = false,
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
     val haptic = rememberClickHaptic()
-    val buttonShapes = IconButtonDefaults.shapes(shape = RoundedCornerShape(percent = 50))
-    val buttonSize = Modifier.size(width = 58.dp, height = 48.dp)
+    val buttonShapes = IconButtonDefaults.animatedShapes(
+        shape = RoundedCornerShape(24.dp),
+        pressedShape = RoundedCornerShape(16.dp)
+    )
+    val diameter = if (onJumpToLatest == null) 52.dp
+        else (LocalConfiguration.current.screenWidthDp * .21f).dp.coerceIn(36.dp, 48.dp)
+    val buttonSize = Modifier.size(diameter)
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+        horizontalArrangement = Arrangement.spacedBy(if (onJumpToLatest == null) 12.dp else 6.dp, Alignment.CenterHorizontally)
     ) {
         FilledTonalIconButton(
             onClick = {
@@ -240,8 +268,16 @@ fun InputBar(
             Icon(
                 Icons.Rounded.SmartToy,
                 contentDescription = LocalStrings.current.modelPickerTitle,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(23.dp)
             )
+        }
+        if (onJumpToLatest != null) {
+            FilledTonalIconButton(
+                onClick = { haptic(); onJumpToLatest() },
+                modifier = buttonSize, shapes = buttonShapes, enabled = !atLatest
+            ) {
+                Icon(Icons.Rounded.ArrowDownward, LocalStrings.current.jumpToLatest, Modifier.size(23.dp))
+            }
         }
         FilledTonalIconButton(
             onClick = {
@@ -251,15 +287,15 @@ fun InputBar(
             modifier = buttonSize,
             shapes = buttonShapes,
             colors = IconButtonDefaults.filledTonalIconButtonColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
             ),
             enabled = enabled
         ) {
             Icon(
                 Icons.AutoMirrored.Rounded.Input,
                 contentDescription = LocalStrings.current.composeTitle,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(23.dp)
             )
         }
     }
@@ -313,29 +349,61 @@ fun FieldInput(
 @Composable
 fun MessageBubble(
     message: ChatMessage,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    streamingPlainText: Boolean = false,
+    readImage: (suspend (com.wearbuddy.nxym.data.Artifact) -> ByteArray)? = null
 ) {
     val copy = rememberCopyText()
     when (message.role) {
         ChatRole.THOUGHT -> ThoughtCard(message.text, copy, modifier)
         ChatRole.TOOL -> ToolCallRow(message.text, copy, modifier)
         else -> {
-            Card(
-                onClick = {},
-                onLongClick = { copy(message.text) },
-                onLongClickLabel = LocalStrings.current.copyTextLabel,
-                modifier = modifier.fillMaxWidth(),
-                transformation = null,
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                ),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            val own = message.role == ChatRole.USER
+            var expanded by rememberSaveable { mutableStateOf(false) }
+            var overflow by remember(message.text) { mutableStateOf(false) }
+            val rich = remember(message.text, streamingPlainText) { !streamingPlainText && message.text.any { it in "*`~#>|_[" } }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = if (own) Alignment.End else Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    message.text,
-                    style = MaterialTheme.typography.bodySmall
-                )
+                if (message.attachments.isNotEmpty()) {
+                    AttachmentStrip(message.attachments, readImage = readImage)
+                }
+                if (message.text.isNotBlank()) {
+                    val shape = RoundedCornerShape(17.dp)
+                    Column(
+                        modifier.clip(shape)
+                            .background(if (own) MaterialTheme.colorScheme.surfaceContainerHigh
+                                else MaterialTheme.colorScheme.surfaceContainer)
+                            .combinedClickable(
+                                onClick = { if (overflow || expanded || rich) expanded = !expanded },
+                                onLongClick = { copy(message.text) },
+                                onLongClickLabel = LocalStrings.current.copyTextLabel
+                            )
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        if (expanded && !streamingPlainText) {
+                            MarkdownText(message.text)
+                        } else {
+                            Text(
+                                message.text, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface, maxLines = if (expanded) Int.MAX_VALUE else 3,
+                                overflow = TextOverflow.Ellipsis,
+                                onTextLayout = { overflow = it.hasVisualOverflow }
+                            )
+                        }
+                        if (overflow || expanded || rich) {
+                            Icon(
+                                if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (expanded) LocalStrings.current.collapseMessage
+                                    else LocalStrings.current.expandMessage,
+                                modifier = Modifier.align(Alignment.CenterHorizontally).size(16.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -421,7 +489,8 @@ private fun ThoughtCard(
         expanded -> 0.07f
         else -> 0f
     }
-    val background by animateColorAsState(Color.White.copy(alpha = highlight).compositeOver(surface))
+    val background by animateColorAsState(Color.White.copy(alpha = highlight).compositeOver(surface),
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec())
     Column(
         modifier
             .fillMaxWidth()
@@ -466,8 +535,8 @@ private fun ThoughtCard(
         }
         if (expanded) {
             Spacer(Modifier.height(4.dp))
-            Text(
-                text.trim(),
+            MarkdownText(
+                markdown = text.trim(),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

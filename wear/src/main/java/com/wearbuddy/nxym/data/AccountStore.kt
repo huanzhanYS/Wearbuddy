@@ -15,6 +15,16 @@ class AccountStore(private val context: Context) {
         val ids = prefs.getStringSet("ids", emptySet()).orEmpty() + settings.profileId
         prefs.edit().putStringSet("ids", ids).putString("active", settings.profileId).apply()
     }
+
+    /** Only a still signed-in account may replace the one the user just left. */
+    fun signOutCurrent(current: CloudSettings): CloudSettings {
+        current.signOut()
+        val next = accounts().firstOrNull { it.profileId != current.profileId && it.isLoggedIn }
+        val ids = prefs.getStringSet("ids", emptySet()).orEmpty() - current.profileId
+        prefs.edit().putStringSet("ids", ids).putString("active", next?.profileId ?: current.profileId).apply()
+        return next ?: current
+    }
+
     companion object {
         fun activeId(context: Context): String = context.getSharedPreferences("wearbuddy_accounts", Context.MODE_PRIVATE)
             .getString("active", "legacy") ?: "legacy"

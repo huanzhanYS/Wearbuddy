@@ -100,6 +100,27 @@ class AcpEventsTest {
         assertEquals(listOf(ChatMessage(ChatRole.USER, "hello world"), ChatMessage(ChatRole.ASSISTANT, "Hi")), events.snapshot().messages)
     }
 
+    @Test fun `attachment blocks stay with the message through replay and live echoes`() {
+        val block = JSONObject().put("type", "resource_link").put("name", "demo.apk")
+            .put("uri", "agent://files/uploads/demo.apk").put("mimeType", "application/vnd.android.package-archive")
+        val files = chunk("user_message_chunk", "").apply {
+            getJSONObject("params").getJSONObject("update").put("content", block)
+        }
+        val prompt = chunk("user_message_chunk", "请查看")
+        val replay = AcpEvents("task")
+        replay.accept(files, true)
+        replay.accept(prompt, true)
+        val message = replay.snapshot().messages.single()
+        assertEquals("请查看", message.text)
+        assertEquals("demo.apk", message.attachments.single().name)
+        assertTrue(replay.snapshot().files.isEmpty())
+        val live = AcpEvents("task")
+        live.beginTurn(message.text, message.attachments)
+        live.accept(prompt, false)
+        live.accept(files, false)
+        assertEquals(listOf(message), live.snapshot().messages)
+    }
+
     @Test fun `reply language context is hidden from live and replayed user messages`() {
         val text = "用 Kotlin 写个例子"
         val blocks = JSONArray()

@@ -11,11 +11,37 @@ import java.net.URLEncoder
  */
 class CloudSettings(context: Context, val profileId: String = AccountStore.activeId(context)) {
 
+    internal val historyCacheRoot = java.io.File(context.applicationContext.noBackupFilesDir, "conversation_history")
+
     private val prefs = context.applicationContext
         .getSharedPreferences(if (profileId == "legacy") "wearbuddy" else "wearbuddy_account_$profileId", Context.MODE_PRIVATE)
 
+    private val vault = SessionVault(profileId + ".tokens")
+    private var tokenData: org.json.JSONObject
+        get() = prefs.getString("session_tokens", null)?.let { raw ->
+            runCatching { org.json.JSONObject(vault.decrypt(raw)) }.getOrNull()
+        } ?: org.json.JSONObject()
+        set(value) { prefs.edit().putString("session_tokens", vault.encrypt(value.toString())).commit() }
+    val accessToken: String get() = tokenData.optString("access_token")
+    val refreshToken: String get() = tokenData.optString("refresh_token")
+    fun saveTokens(json: org.json.JSONObject) {
+        val previous = tokenData
+        val access = json.optString("access_token").ifBlank { json.optString("accessToken") }
+        require(access.isNotBlank()) { "业务令牌缺失" }
+        val refresh = json.optString("refresh_token").ifBlank { json.optString("refreshToken") }.ifBlank { previous.optString("refresh_token") }
+        tokenData = org.json.JSONObject().put("access_token", access).put("refresh_token", refresh)
+            .put("expires_at", System.currentTimeMillis() + json.optLong("expires_in", json.optLong("expiresIn", 3600)) * 1000)
+    }
+
     /** 浏览器式 cookie 罐：登录与云端接口共用，登录后长期存续。 */
     val cookies = CookieStore(context, if (profileId == "legacy") "wearbuddy" else "wearbuddy_account_$profileId")
+
+    var selectedDeviceId: String
+        get() = prefs.getString("device:${baseUrl}:${accountHint}", "").orEmpty()
+        set(value) = prefs.edit().putString("device:${baseUrl}:${accountHint}", value).apply()
+    var selectedDeviceName: String
+        get() = prefs.getString("device_name:${baseUrl}:${accountHint}", "").orEmpty()
+        set(value) = prefs.edit().putString("device_name:${baseUrl}:${accountHint}", value).apply()
 
     /** WorkBuddy 云上模式站点；登录页与 console 接口同在此域下。 */
     var baseUrl: String
@@ -73,7 +99,7 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
         }
 
     /** 已登录且本机确实还留着凭据，才算真正可用。 */
-    val isLoggedIn: Boolean get() = loggedIn && cookies.hasAny()
+    val isLoggedIn: Boolean get() = loggedIn && (cookies.hasAny() || accessToken.isNotBlank())
 
     /** 置顶按站点和账号隔离，仅保存在手表上。 */
     var pinnedSessions: Set<String>
@@ -129,13 +155,10 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
         get() = prefs.getBoolean(KEY_HAPTICS, true)
         set(value) = prefs.edit().putBoolean(KEY_HAPTICS, value).apply()
 
-    /**
-     * 实验性：全局液态玻璃（半透明卡片 + 缓慢流动的彩色背景）。
-     * 默认关闭，属于「实验性功能」里的开关，出问题可随时关掉。
-     */
-    var glassEnabled: Boolean
-        get() = prefs.getBoolean(KEY_GLASS, false)
-        set(value) = prefs.edit().putBoolean(KEY_GLASS, value).apply()
+    /** 退出后同一个本机档案可能换手机号登录，自动签到只对主动开启的账号生效。 */
+    var autoCheckin: Boolean
+        get() = prefs.getBoolean("auto_checkin:${baseUrl}:${accountHint}", false)
+        set(value) = prefs.edit().putBoolean("auto_checkin:${baseUrl}:${accountHint}", value).apply()
 
     /** 官方登录页地址（auth-v2 链路，实测能收到短信的就是这一个）。 */
     fun loginPageUrl(): String {
@@ -159,7 +182,9 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
     }
 
     fun signOut() {
+        runCatching { ConversationCache.accountDirectory(historyCacheRoot, profileId).deleteRecursively() }
         cookies.clear()
+        prefs.edit().remove("session_tokens").commit()
         prefs.edit()
             .putBoolean(KEY_LOGGED_IN, false)
             .putString(KEY_ACCOUNT, "")
@@ -176,7 +201,8 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
      */
     fun markSessionExpired() {
         cookies.dropGatewaySession()
-        prefs.edit().putBoolean(KEY_LOGGED_IN, false).apply()
+        prefs.edit().putBoolean(KEY_LOGGED_IN, false)
+            .remove(KEY_LOGIN_AT).remove(KEY_LOGIN_EXPIRES_AT).remove(KEY_EXPIRY_NOTICE).apply()
     }
 
     /**
@@ -216,6 +242,29 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
         const val THEME_GREEN = "green"
         const val THEME_PURPLE = "purple"
         const val THEME_AMBER = "amber"
+        const val THEME_ROSE = "rose"
+        const val THEME_CORAL = "coral"
+        const val THEME_CYAN = "cyan"
+        const val THEME_ORANGE = "orange"
+        const val THEME_MINT = "mint"
+        const val THEME_INDIGO = "indigo"
+
+        private const val PREFS_ONBOARDING = "wearbuddy_onboarding"
+        private const val KEY_ONBOARDING_DONE = "onboarding_v1_done"
+
+        /** 本次版本首次打开欢迎与协议引导是否已完成（应用级，仅需确认一次）。 */
+        fun isOnboardingCompleted(context: Context): Boolean =
+            context.applicationContext
+                .getSharedPreferences(PREFS_ONBOARDING, Context.MODE_PRIVATE)
+                .getBoolean(KEY_ONBOARDING_DONE, false)
+
+        fun setOnboardingCompleted(context: Context, completed: Boolean = true) {
+            context.applicationContext
+                .getSharedPreferences(PREFS_ONBOARDING, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_ONBOARDING_DONE, completed)
+                .apply()
+        }
 
         const val LANG_ZH = "zh"
         const val LANG_EN = "en"
@@ -237,6 +286,5 @@ class CloudSettings(context: Context, val profileId: String = AccountStore.activ
         private const val KEY_FONT_SCALE = "font_scale"
         private const val KEY_TTS = "tts_enabled"
         private const val KEY_HAPTICS = "haptics_enabled"
-        private const val KEY_GLASS = "glass_enabled"
     }
 }

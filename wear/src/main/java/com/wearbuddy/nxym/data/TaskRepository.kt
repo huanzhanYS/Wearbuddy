@@ -40,7 +40,10 @@ interface TaskRepository {
 
     suspend fun downloadArtifact(artifact: Artifact, conversationId: String? = null): ByteArray
 
-    suspend fun loadHistory(id: String): List<ChatMessage> = emptyList()
+    suspend fun cachedHistory(id: String): List<ChatMessage> = emptyList()
+    fun isHistoryComplete(id: String): Boolean = true
+
+    suspend fun loadHistory(id: String, forceRefresh: Boolean = false): List<ChatMessage> = emptyList()
 
     /** 列出沙箱工作区某个目录下的文件与子目录；未登录返回空。 */
     suspend fun listWorkspaceDir(id: String, path: String): List<SandboxEntry> = emptyList()

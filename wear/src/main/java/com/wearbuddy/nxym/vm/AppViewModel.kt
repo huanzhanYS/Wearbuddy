@@ -15,9 +15,22 @@ import com.wearbuddy.nxym.data.AskPick
 import com.wearbuddy.nxym.data.AskQuestion
 import com.wearbuddy.nxym.data.CheckinInfo
 import com.wearbuddy.nxym.data.CloudSettings
+import com.wearbuddy.nxym.data.HarmonyOptions
+import com.wearbuddy.nxym.data.HarmonySettings
+import com.wearbuddy.nxym.data.HistoryCacheSettings
+import com.wearbuddy.nxym.data.ApkInstaller
+import com.wearbuddy.nxym.data.InstallGate
+import com.wearbuddy.nxym.data.InstallLog
+import com.wearbuddy.nxym.data.InstallMode
+import com.wearbuddy.nxym.data.InstallPreferences
+import com.wearbuddy.nxym.data.LoginBridge
+import com.wearbuddy.nxym.data.SessionValidity
+import com.wearbuddy.nxym.data.SessionValidity.ExpiryLevel
+import com.wearbuddy.nxym.data.ShizukuAccess
 import com.wearbuddy.nxym.data.CloudCommand
 import com.wearbuddy.nxym.data.CloudDestination
 import com.wearbuddy.nxym.data.CloudEntry
+import com.wearbuddy.nxym.data.cloudEntryDetails
 import com.wearbuddy.nxym.data.CloudTool
 import com.wearbuddy.nxym.data.GrowthTask
 import com.wearbuddy.nxym.data.loadCloudPage
@@ -32,15 +45,6 @@ import com.wearbuddy.nxym.data.RemoteAgent
 import com.wearbuddy.nxym.data.RemoteModel
 import com.wearbuddy.nxym.data.SandboxEntry
 import com.wearbuddy.nxym.data.SessionExpiredException
-import com.wearbuddy.nxym.data.SessionValidity
-import com.wearbuddy.nxym.data.SessionValidity.ExpiryLevel
-import com.wearbuddy.nxym.data.ApkInstaller
-import com.wearbuddy.nxym.data.ChatHistoryCache
-import com.wearbuddy.nxym.data.InstallLog
-import com.wearbuddy.nxym.data.InstallMode
-import com.wearbuddy.nxym.data.InstallPreferences
-import com.wearbuddy.nxym.data.LoginBridge
-import com.wearbuddy.nxym.data.ShizukuAccess
 import com.wearbuddy.nxym.data.Task
 import com.wearbuddy.nxym.data.TaskRepository
 import com.wearbuddy.nxym.data.TaskStatus
@@ -49,6 +53,7 @@ import com.wearbuddy.nxym.data.WorkBuddyCloudClient
 import com.wearbuddy.nxym.presentation.TaskNotifications
 import com.wearbuddy.nxym.presentation.stringsOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.async
@@ -64,6 +69,8 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.io.File
 import java.security.MessageDigest
+import java.time.LocalDate
+import java.time.ZoneId
 
 fun artifactPreviewKey(taskId: String?, uri: String) = "${taskId.orEmpty()}|$uri"
 
@@ -91,16 +98,19 @@ sealed interface Overlay {
     data class Compose(val taskId: String?) : Overlay
     data object AddProject : Overlay
     data object ModelPicker : Overlay
+    data class AutomationEditor(val id: String?, val title: String, val configuration: String, val summary: String, val returnTo: Overlay) : Overlay
+    data object ComputerPicker : Overlay
     data object Login : Overlay
     data object Accounts : Overlay
     data object About : Overlay
     data object Storage : Overlay
+    data object Harmony : Overlay
     data object Artifacts : Overlay
     data object Sessions : Overlay
     data object Agents : Overlay
     data object Checkin : Overlay
-    data object Credits : Overlay
     data object GrowthPlan : Overlay
+    data object Credits : Overlay
     data object CloudTools : Overlay
     data object Workspace : Overlay
 }
@@ -114,18 +124,8 @@ internal data class CloudModule(
 /** 登录页的两种登录方式：短信验证码 / 扫码（手机当键盘）。 */
 enum class LoginMethod { CODE, QR }
 
-/** 原生登录（手机号 + 短信验证码）表单状态。 */
-data class LoginForm(
-    val phone: String = "",
-    val code: String = "",
-    val sending: Boolean = false,
-    val countdown: Int = 0,
-    val submitting: Boolean = false,
-    val error: String? = null
-)
-
 /**
- * 扫码登录弹窗状态。[url] 是二维码里的地址，[status] 取 [LoginBridge] 的常量。
+ * 扫码登录状态。[url] 是二维码里的地址，[status] 取 [LoginBridge] 的常量。
  */
 data class QrLoginState(
     val visible: Boolean = false,
@@ -137,21 +137,32 @@ data class QrLoginState(
     val countdown: Int = 0
 )
 
+/** 原生登录（手机号 + 短信验证码）表单状态。 */
+data class LoginForm(
+    val phone: String = "",
+    val code: String = "",
+    val sending: Boolean = false,
+    val countdown: Int = 0,
+    val verificationUrl: String? = null,
+    val verificationProfile: String = "",
+    val resumeSubmit: Boolean = false,
+    val submitting: Boolean = false
+)
+
 data class UiState(
+    val onboardingCompleted: Boolean = true,
     val overlay: Overlay? = null,
     val tasks: List<Task> = emptyList(),
+    val pinnedIds: Set<String> = emptySet(),
     val hasDraftChat: Boolean = false,
+    val selectedDeviceId: String = "",
+    val selectedDeviceName: String = "",
+    val computers: List<WorkBuddyCloudClient.PairedComputer> = emptyList(),
+    val computersLoading: Boolean = false,
+    val computersError: String? = null,
     val connected: Boolean = false,
     val cloudError: String? = null,
     val loggedIn: Boolean = false,
-    /** 本次登录凭据的截止时间，0 表示未登录 / 无记录。 */
-    val loginExpiresAt: Long = 0L,
-    /** 非空表示要弹「登录即将过期」开屏提醒；等级越高剩的时间越少。 */
-    val loginAlert: ExpiryLevel? = null,
-    /** 登录页当前选中的登录方式。 */
-    val loginMethod: LoginMethod = LoginMethod.CODE,
-    /** 扫码登录（登录页内的一种方式）。 */
-    val qrLogin: QrLoginState = QrLoginState(),
     val nickname: String = "",
     val avatarUrl: String = "",
     val phone: String = "",
@@ -176,6 +187,7 @@ data class UiState(
     val history: List<ChatMessage> = emptyList(),
     val historyLoading: Boolean = false,
     val historySyncFailed: Boolean = false,
+    val historyRefreshing: Boolean = false,
     val historyBusy: Boolean = false,
     val artifactPreviews: Map<String, ArtifactPreview> = emptyMap(),
     // 工作区目录浏览
@@ -189,14 +201,23 @@ data class UiState(
     val checkin: CheckinInfo? = null,
     val checkinLoading: Boolean = false,
     val checkinError: String? = null,
+    val autoCheckin: Boolean = false,
     // 偏好设置
     val themeColor: String = CloudSettings.THEME_BLUE,
     val language: String = CloudSettings.LANG_ZH,
     val fontScale: String = CloudSettings.FONT_STANDARD,
     val ttsEnabled: Boolean = false,
     val hapticsEnabled: Boolean = true,
-    /** 实验性：全局液态玻璃（半透明卡片 + 流动背景）。 */
-    val glassEnabled: Boolean = false,
+    val historyCacheEnabled: Boolean = true,
+    val harmony: HarmonyOptions = HarmonyOptions(),
+    /** 本次登录凭据的截止时间，0 表示未登录 / 无记录。 */
+    val loginExpiresAt: Long = 0L,
+    /** 非空表示要弹「登录即将过期」开屏提醒；等级越高剩的时间越少。 */
+    val loginAlert: ExpiryLevel? = null,
+    /** 登录页当前选中的登录方式。 */
+    val loginMethod: LoginMethod = LoginMethod.CODE,
+    /** 扫码登录（登录页内的一种方式）。 */
+    val qrLogin: QrLoginState = QrLoginState(),
     /** 是否已允许本应用安装未知来源（系统安装器通道的前提）。 */
     val unknownSourcesAllowed: Boolean = true,
     /** 应用内安装方式：auto / silent / harmony / system。 */
@@ -208,7 +229,7 @@ data class UiState(
     val adbPort: Int = 5555,
     /** 测试连接的结果说明（哪些地址、什么原因），失败时显示在安装方式对话框里。 */
     val adbDetail: String = "",
-    /** ADB 试连状态：unknown / testing / ok / fail。 */
+    /** ADB 试连状态：unknown / testing / ok / fail / diag。 */
     val adbState: String = "unknown",
     // 登录表单
     val login: LoginForm = LoginForm()
@@ -227,45 +248,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val accountStore = com.wearbuddy.nxym.data.AccountStore(app)
     private var loginSettings: CloudSettings? = null
     private val projectStore = ProjectStore(app)
-
+    private val harmonySettings = HarmonySettings(app)
     /** 安装方式偏好（设备级，不随账号变化）。 */
     private val installPrefs = InstallPreferences(app)
+    private val historyCacheSettings = HistoryCacheSettings(app)
 
-    /** 已读对话的本地记录，打开会话时先用它铺满界面。 */
-    private val chatCache = ChatHistoryCache(app)
-
-    private val _ui = MutableStateFlow(
+    private fun accountState() =
         UiState(
+            onboardingCompleted = CloudSettings.isOnboardingCompleted(getApplication()),
+            selectedDeviceId = settings.selectedDeviceId,
+            selectedDeviceName = settings.selectedDeviceName,
             loggedIn = settings.isLoggedIn,
-            loginExpiresAt = if (settings.isLoggedIn) settings.sessionExpiresAt else 0L,
             nickname = settings.nickname,
             phone = settings.accountHint,
+            pinnedIds = settings.pinnedSessions,
             selectedModel = settings.selectedModel,
             themeColor = settings.themeColor,
             language = settings.language,
             fontScale = settings.fontScale,
             ttsEnabled = settings.ttsEnabled,
             hapticsEnabled = settings.hapticsEnabled,
-            glassEnabled = settings.glassEnabled,
-            unknownSourcesAllowed = com.wearbuddy.nxym.data.InstallGate.allowed(app),
+            historyCacheEnabled = historyCacheSettings.enabled,
+            harmony = harmonySettings.read(),
+            loginExpiresAt = if (settings.isLoggedIn) settings.sessionExpiresAt else 0L,
+            unknownSourcesAllowed = InstallGate.allowed(getApplication()),
             installMode = installPrefs.mode.key,
-            shizukuState = ShizukuAccess.state(app).name.lowercase(),
+            shizukuState = ShizukuAccess.state(getApplication()).name.lowercase(),
             adbHost = installPrefs.adbHost,
             adbPort = installPrefs.adbPort,
+            autoCheckin = settings.autoCheckin,
             projects = projectStore.load()
         )
-    )
+    private val _ui = MutableStateFlow(accountState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
-    private var repo: TaskRepository = buildRepo()
-
     private var foregroundNow = true
+    private var foregroundRequested = true
+    private var repo: TaskRepository = buildRepo()
     private var prevStatus: Map<String, TaskStatus> = emptyMap()
     private var toastJob: Job? = null
     private var countdownJob: Job? = null
     private var historyJob: Job? = null
     private var usageJob: Job? = null
     private var profileJob: Job? = null
+    private var checkinDay: LocalDate? = null
     private var repoJobs: MutableList<Job> = mutableListOf()
 
     /** 本次登录流程（发码 → 提交）必须共用同一个 Keycloak 会话。 */
@@ -278,10 +304,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         bindRepo()
         // 已登录时启动即刷新积分（版本 / 积分卡片）
         if (settings.isLoggedIn) loadUsage()
-        // 启动即按保留期清理已读对话的本地记录，未登录时同样执行（内部 24 小时节流）。
-        viewModelScope.launch(Dispatchers.IO) { runCatching { chatCache.pruneIfDue() } }
-        // Shizuku 探测涉及 binder，放到后台线程。
-        viewModelScope.launch(Dispatchers.IO) { refreshShizukuState() }
     }
 
     override fun onCleared() {
@@ -291,22 +313,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun buildRepo(): TaskRepository =
-        if (settings.isLoggedIn) CloudTaskRepository(settings, getApplication<Application>()) else OfflineTaskRepository()
+        if (settings.isLoggedIn) CloudTaskRepository(settings, cacheEnabled = { _ui.value.historyCacheEnabled }) { _ui.value.harmony }
+            .also { it.setForeground(foregroundNow) }
+        else OfflineTaskRepository()
 
     private fun bindRepo() {
         profileJob?.cancel()
+        checkinDay = null
         repoJobs.forEach { it.cancel() }
         repoJobs = mutableListOf()
         _ui.update {
             it.copy(
                 loggedIn = settings.isLoggedIn,
-                loginExpiresAt = if (settings.isLoggedIn) settings.sessionExpiresAt else 0L,
                 nickname = settings.nickname,
                 phone = settings.accountHint,
                 avatarUrl = "",
+                autoCheckin = settings.autoCheckin,
+                checkin = null,
+                checkinLoading = false,
+                checkinError = null,
                 connected = repo.connected.value,
                 cloudError = repo.cloudError.value,
                 hasDraftChat = settings.isLoggedIn && settings.hasDraftChat,
+                pinnedIds = settings.pinnedSessions,
                 draft = "",
                 replyDraft = "",
                 tasks = repo.tasks.value
@@ -366,10 +395,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- 任务 ----------
 
+    fun openComputerPicker() {
+        _ui.update { it.copy(overlay = Overlay.ComputerPicker) }
+        loadComputers()
+    }
+
+    fun loadComputers() {
+        if (_ui.value.computersLoading) return
+        val origin = settings
+        _ui.update { it.copy(computersLoading = true, computersError = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { WorkBuddyCloudClient(origin).listComputers() } }
+            if (origin !== settings) return@launch
+            result.onSuccess { devices -> _ui.update { it.copy(computers = devices, computersLoading = false) } }
+                .onFailure { e -> _ui.update { it.copy(computersLoading = false, computersError = e.message ?: "电脑加载失败") } }
+        }
+    }
+
+    fun selectComputer(computer: WorkBuddyCloudClient.PairedComputer?) {
+        if (computer != null && !computer.remoteAllowed) { showToast("请在电脑 WorkBuddy 中开启远程访问"); return }
+        historyJob?.cancel()
+        (repo as? CloudTaskRepository)?.close()
+        settings.selectedDeviceId = computer?.id.orEmpty()
+        settings.selectedDeviceName = computer?.name.orEmpty()
+        repo = buildRepo()
+        bindRepo()
+        _ui.update { it.copy(overlay = null, selectedDeviceId = settings.selectedDeviceId,
+            selectedDeviceName = settings.selectedDeviceName, history = emptyList(), historyLoading = false,
+            artifactPreviews = emptyMap(), busy = false) }
+    }
+
     fun openNewChat() {
         if (!settings.isLoggedIn) { openLogin(); return }
+        if (settings.selectedDeviceId.isNotBlank()) {
+            showToast("电脑远程通道尚未接通，请切换云电脑后新建对话")
+            return
+        }
         settings.hasDraftChat = true
         _ui.update { it.copy(overlay = Overlay.NewChat, hasDraftChat = true) }
+        loadModels()
     }
 
     fun setDraft(text: String) = _ui.update { it.copy(draft = text) }
@@ -380,39 +444,62 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun sendTask(text: String = _ui.value.draft) {
         val prompt = text.trim()
         if (prompt.isBlank() || _ui.value.busy) return
+        val origin = _ui.value.overlay
+        val source = repo
         _ui.update { it.copy(busy = true) }
-        val fromDraft = _ui.value.overlay == Overlay.NewChat
         viewModelScope.launch {
-            runCatching { repo.dispatch(prompt, ExecEnv.CLOUD) }
-                .onSuccess { id ->
-                    if (fromDraft) settings.hasDraftChat = false
-                    _ui.update {
-                        it.copy(
-                            busy = false,
-                            draft = "",
-                            hasDraftChat = settings.hasDraftChat,
-                            historySyncFailed = false,
-                            history = listOf(ChatMessage(ChatRole.USER, prompt)),
-                            historyLoading = false,
-                            historyBusy = true,
-                            overlay = Overlay.TaskDetail(id)
-                        )
-                    }
-                    startHistoryWatcher(id)
-                }
-                .onFailure { e ->
-                    _ui.update { it.copy(busy = false, toast = e.message ?: "下发失败") }
-                    clearToastLater()
-                }
+            createChat(source, origin, ChatMessage(ChatRole.USER, prompt))
         }
     }
 
+    private suspend fun createChat(source: TaskRepository, origin: Overlay?, outgoing: ChatMessage) {
+        val prompt = outgoing.text.ifBlank { outgoing.attachments.firstOrNull()?.name ?: "新任务" }
+        val id = try {
+            source.dispatch(prompt, ExecEnv.CLOUD, outgoing.attachments)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (source === repo) {
+                _ui.update { it.copy(busy = false) }
+                showToast(e.message ?: "下发失败")
+            }
+            return
+        }
+        if (source !== repo) return
+        val current = _ui.value
+        if (current.overlay != origin) {
+            _ui.update { it.copy(busy = false) }
+            return
+        }
+        if (origin == Overlay.NewChat || origin == Overlay.Compose(null)) settings.hasDraftChat = false
+        val tasks = source.tasks.value
+        val task = tasks.firstOrNull { it.id == id }
+        _ui.update {
+            it.copy(
+                busy = false,
+                draft = "",
+                replyDraft = "",
+                hasDraftChat = settings.hasDraftChat,
+                historySyncFailed = false,
+                history = task?.messages.orEmpty().ifEmpty { listOf(outgoing) },
+                historyLoading = false,
+                historyBusy = task?.status == TaskStatus.WORKING,
+                cloudModel = null,
+                tasks = tasks,
+                overlay = Overlay.TaskDetail(id)
+            )
+        }
+        startHistoryWatcher(id)
+    }
+
     fun openTask(id: String) {
+        (repo as? CloudTaskRepository)?.setVisibleConversation(id)
         _ui.update {
             it.copy(
                 overlay = Overlay.TaskDetail(id),
                 history = it.tasks.firstOrNull { task -> task.id == id }?.messages.orEmpty(),
                 historyLoading = true,
+                historyRefreshing = false,
                 historySyncFailed = false,
                 historyBusy = false,
                 replyDraft = "",
@@ -420,25 +507,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         repo.markRead(id)
-        primeHistoryFromCache(id)
         startHistoryWatcher(id)
         refreshCloudModel(id)
-    }
-
-    /** 打开会话时先铺上本地已读记录，避免重进会话时对着空白等整段历史回放。 */
-    private fun primeHistoryFromCache(id: String) {
-        val profile = settings.profileId
-        viewModelScope.launch {
-            val cached = withContext(Dispatchers.IO) {
-                runCatching { chatCache.load(profile, id) }.getOrNull()
-            }.orEmpty()
-            // 期间切换了账号或已经拿到实时消息，就不再覆盖界面。
-            if (cached.isEmpty() || settings.profileId != profile) return@launch
-            _ui.update {
-                if (it.activeTaskId != id || it.history.isNotEmpty()) it
-                else it.copy(history = cached, historyLoading = false)
-            }
-        }
     }
 
     internal fun openCompletedTask(profileId: String, taskId: String) {
@@ -494,70 +564,74 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun submitCompose(taskId: String?, text: String, attachments: List<PendingAttachment>) {
         val prompt = text.trim()
         if ((prompt.isBlank() && attachments.isEmpty()) || _ui.value.busy) return
+        val origin = Overlay.Compose(taskId)
+        if (_ui.value.overlay != origin) return
+        val source = repo
         _ui.update { it.copy(busy = true) }
         viewModelScope.launch {
-            val uploaded = runCatching {
+            val artifacts = try {
                 val resolver = getApplication<Application>().contentResolver
                 attachments.map { att ->
                     val bytes = withContext(Dispatchers.IO) {
                         resolver.openInputStream(Uri.parse(att.uri))?.use { it.readBytes() }
                             ?: throw IllegalStateException("无法读取 ${att.name}")
                     }
-                    repo.uploadAttachment(att.name, att.mimeType, bytes)
+                    source.uploadAttachment(att.name, att.mimeType, bytes)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (source === repo) {
+                    _ui.update { it.copy(busy = false) }
+                    showToast(e.message ?: "附件上传失败")
+                }
+                return@launch
+            }
+            if (source !== repo) return@launch
+            val outgoing = ChatMessage(ChatRole.USER, prompt, artifacts)
+            if (taskId == null) {
+                createChat(source, origin, outgoing)
+                return@launch
+            }
+            val detail = Overlay.TaskDetail(taskId)
+            _ui.update {
+                if (it.overlay == origin || it.overlay == detail) {
+                    it.copy(
+                        busy = false,
+                        overlay = detail,
+                        replyDraft = "",
+                        history = it.history + outgoing,
+                        historyBusy = true
+                    )
+                } else {
+                    it.copy(busy = false)
                 }
             }
-            uploaded
-                .onSuccess { artifacts ->
-                    val userText = prompt.ifBlank { "[附件]" }
-                    if (taskId == null) {
-                        val dispatchPrompt = prompt.ifBlank { artifacts.firstOrNull()?.name ?: "新任务" }
-                        runCatching { repo.dispatch(dispatchPrompt, ExecEnv.CLOUD, artifacts) }
-                            .onSuccess { id ->
-                                settings.hasDraftChat = false
-                                _ui.update {
-                                    it.copy(
-                                        busy = false,
-                                        draft = "",
-                                        hasDraftChat = false,
-                                        historySyncFailed = false,
-                                        history = listOf(ChatMessage(ChatRole.USER, userText)),
-                                        historyLoading = false,
-                                        historyBusy = true,
-                                        overlay = Overlay.TaskDetail(id)
-                                    )
-                                }
-                                startHistoryWatcher(id)
-                            }
-                            .onFailure { e ->
-                                _ui.update { it.copy(busy = false, toast = e.message ?: "下发失败") }
-                                clearToastLater()
-                            }
-                    } else {
-                        _ui.update {
-                            it.copy(
-                                busy = false,
-                                overlay = Overlay.TaskDetail(taskId),
-                                replyDraft = "",
-                                history = it.history + ChatMessage(ChatRole.USER, userText),
-                                historyBusy = true
-                            )
-                        }
-                        startHistoryWatcher(taskId)
-                        viewModelScope.launch {
-                            withContext(Dispatchers.IO) { runCatching { repo.reply(taskId, prompt, artifacts) } }
-                        }
-                    }
+            if (_ui.value.overlay == detail) startHistoryWatcher(taskId)
+            try {
+                source.reply(taskId, prompt, artifacts)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (source === repo) {
+                    _ui.update { if (it.overlay == detail) it.copy(historyBusy = false) else it }
+                    showToast(e.message ?: "发送失败")
                 }
-                .onFailure { e ->
-                    _ui.update { it.copy(busy = false, toast = e.message ?: "附件上传失败") }
-                    clearToastLater()
-                }
+            }
         }
     }
 
     fun retryActiveTask() {
         val id = _ui.value.activeTaskId ?: return
         viewModelScope.launch { runCatching { repo.retry(id) } }
+    }
+
+    // A chat thumbnail must not create a public download or treat a sandbox path as a watch file.
+    internal suspend fun readChatImage(artifact: Artifact, taskId: String): ByteArray {
+        val source = repo
+        val bytes = source.downloadArtifact(artifact, taskId)
+        check(repo === source)
+        return bytes
     }
 
     fun loadArtifactPreview(artifact: Artifact, taskId: String? = _ui.value.activeTaskId) {
@@ -658,28 +732,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 回答云端抛出的 askuser 问题。 */
     fun answerAsk(ask: AskQuestion, picks: Map<String, AskPick>?) {
-        val id = _ui.value.activeTaskId ?: return
-        if (_ui.value.busy || _ui.value.activeTask?.ask != ask) return
+        val state = _ui.value
+        val task = state.activeTask ?: return
+        if (state.busy || task.status != TaskStatus.BLOCKED || task.ask != ask) return
         if (picks != null && picks.values.all { it.isEmpty }) return
+        val source = repo
         _ui.update { it.copy(busy = true) }
         viewModelScope.launch {
-            runCatching { repo.answerAsk(id, ask, picks) }
-                .onSuccess { _ui.update { it.copy(busy = false) } }
-                .onFailure { e ->
-                    _ui.update { it.copy(busy = false, toast = e.message ?: "应答失败") }
-                    clearToastLater()
-                }
+            try {
+                source.answerAsk(task.id, ask, picks)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (source === repo) showToast(e.message ?: "应答失败")
+            } finally {
+                if (source === repo) _ui.update { it.copy(busy = false) }
+            }
         }
     }
 
     /** 详情页复用实时连接，定期检查并恢复已断开的连接。 */
-    private fun startHistoryWatcher(id: String) {
+    private fun startHistoryWatcher(id: String, forceRefresh: Boolean = false) {
         historyJob?.cancel()
         historyJob = viewModelScope.launch {
+            val source = repo
+            val saved = source.cachedHistory(id)
+            if (source !== repo || _ui.value.activeTaskId != id) return@launch
+            if (saved.isNotEmpty()) _ui.update { it.copy(history = it.activeTask?.messages?.takeIf(List<ChatMessage>::isNotEmpty) ?: saved,
+                historyLoading = false) }
+            var force = forceRefresh
             var retryDelay = HISTORY_REFRESH_INTERVAL
             while (isActive && _ui.value.activeTaskId == id) {
                 if (foregroundNow) {
-                    val synced = refreshHistoryOnce(id)
+                    val synced = refreshHistoryOnce(id, force)
+                    force = false
+                    if (!synced && settings.selectedDeviceId.isNotBlank()) break
+                    if (synced && source.isHistoryComplete(id) &&
+                        _ui.value.activeTask?.status !in setOf(TaskStatus.WORKING, TaskStatus.BLOCKED)) break
                     retryDelay = if (synced) HISTORY_REFRESH_INTERVAL else (retryDelay * 2).coerceAtMost(30_000L)
                 }
                 delay(retryDelay)
@@ -688,13 +777,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun retryHistory() {
-        _ui.value.activeTaskId?.let { startHistoryWatcher(it) }
+        _ui.value.activeTaskId?.let { startHistoryWatcher(it, forceRefresh = true) }
     }
 
-    private suspend fun refreshHistoryOnce(id: String): Boolean {
+    private suspend fun refreshHistoryOnce(id: String, forceRefresh: Boolean = false): Boolean {
         if (!settings.isLoggedIn) return false
         val source = repo
-        val result = withContext(Dispatchers.IO) { runCatching { source.loadHistory(id) } }
+        _ui.update { it.copy(historyRefreshing = true) }
+        val result = withContext(Dispatchers.IO) {
+            try { Result.success(source.loadHistory(id, forceRefresh)) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) { Result.failure(failure) }
+        }
         _ui.update {
             if (source !== repo || it.activeTaskId != id) return@update it
             val current = it.activeTask
@@ -702,6 +796,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 history = current?.messages?.takeIf { rows -> rows.isNotEmpty() }
                     ?: result.getOrNull()?.takeIf { rows -> rows.isNotEmpty() } ?: it.history,
                 historyLoading = false,
+                historyRefreshing = false,
                 historySyncFailed = result.isFailure,
                 historyBusy = it.historyBusy && current?.status == TaskStatus.WORKING
             )
@@ -710,11 +805,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun refreshCloudModel(id: String) {
+        val source = repo
         viewModelScope.launch {
             val model = withContext(Dispatchers.IO) {
-                runCatching { repo.remoteModel(id) }.getOrNull()
+                runCatching { source.remoteModel(id) }.getOrNull()
             }
-            _ui.update { it.copy(cloudModel = model) }
+            _ui.update { if (source === repo && it.activeTaskId == id) it.copy(cloudModel = model) else it }
         }
     }
 
@@ -806,9 +902,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- 积分 ----------
 
-    fun loadUsage() {
+    fun loadUsage(refresh: Boolean = false) {
         if (!settings.isLoggedIn) return
-        if (_ui.value.usageLoading) return
+        if (_ui.value.usageLoading && !refresh) return
         _ui.update { it.copy(usageLoading = true) }
         usageJob?.cancel()
         usageJob = viewModelScope.launch {
@@ -840,46 +936,65 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun switchAccount(id: String) {
         val next = accountStore.accounts().firstOrNull { it.profileId == id } ?: return
         if (next.profileId == settings.profileId) {
-            if (!settings.isLoggedIn) openLogin()
+            if (settings.isLoggedIn) closeOverlay() else openLogin()
             return
         }
+        accountStore.activate(next)
+        changeAccount(next)
+        if (!settings.isLoggedIn) openLogin()
+    }
+
+    private fun changeAccount(next: CloudSettings) {
         viewModelScope.coroutineContext.cancelChildren()
         (repo as? CloudTaskRepository)?.close()
-        historyJob?.cancel()
-        usageJob?.cancel()
-        profileJob?.cancel()
-        countdownJob?.cancel()
         loginFlow = null
         loginSettings = null
         settings = next
-        accountStore.activate(next)
         prevStatus = emptyMap()
-        _ui.update { UiState(overlay = Overlay.Accounts, projects = projectStore.load(),
-            selectedModel = settings.selectedModel, themeColor = settings.themeColor,
-            language = settings.language, fontScale = settings.fontScale,
-            ttsEnabled = settings.ttsEnabled, hapticsEnabled = settings.hapticsEnabled,
-            glassEnabled = settings.glassEnabled) }
+        _ui.value = accountState()
         repo = buildRepo()
         bindRepo()
-        if (settings.isLoggedIn) loadUsage() else openLogin()
+        if (settings.isLoggedIn) {
+            loadUsage()
+            autoCheckinIfEnabled()
+        }
     }
 
     fun openLogin() {
-        loginSettings = null
+        loginSettings = if (settings.isLoggedIn) accountStore.create() else null
         loginFlow = null
         countdownJob?.cancel()
         releaseBridge()
         _ui.update {
             it.copy(
                 overlay = Overlay.Login,
+                login = LoginForm(phone = if (it.loggedIn) it.phone else ""),
                 loginMethod = LoginMethod.CODE,
-                qrLogin = QrLoginState(),
-                login = LoginForm(phone = if (it.loggedIn) it.phone else "")
+                qrLogin = QrLoginState()
             )
         }
     }
 
-    /** 登录页顶部切换登录方式：切到扫码就起中转页，切回验证码就关掉端口。 */
+    fun setLoginPhone(value: String) {
+        val phone = value.filter(Char::isDigit).take(11)
+        if (phone == _ui.value.login.phone) return
+        // 验证码与发码时的手机号、登录会话绑定，换号后不可复用。
+        countdownJob?.cancel()
+        loginFlow = null
+        _ui.update { it.copy(login = LoginForm(phone = phone)) }
+    }
+
+    fun setLoginCode(value: String) =
+        _ui.update { it.copy(login = it.login.copy(code = value.filter(Char::isDigit).take(6))) }
+
+    fun cancelLogin() {
+        countdownJob?.cancel()
+        loginFlow = null
+        stopQrLogin()
+        _ui.update { it.copy(overlay = null, login = LoginForm(), loginMethod = LoginMethod.CODE) }
+    }
+
+    /** 登录页切换登录方式：切到扫码就起中转页，切回验证码就关掉端口。 */
     fun setLoginMethod(method: LoginMethod) {
         if (_ui.value.loginMethod == method) return
         when (method) {
@@ -892,19 +1007,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 openQrLogin()
             }
         }
-    }
-
-    fun setLoginPhone(value: String) =
-        _ui.update { it.copy(login = it.login.copy(phone = value.filter { c -> c.isDigit() }.take(11), error = null)) }
-
-    fun setLoginCode(value: String) =
-        _ui.update { it.copy(login = it.login.copy(code = value.filter { c -> c.isDigit() }.take(6), error = null)) }
-
-    fun cancelLogin() {
-        countdownJob?.cancel()
-        loginFlow = null
-        stopQrLogin()
-        _ui.update { it.copy(overlay = null, login = LoginForm(), loginMethod = LoginMethod.CODE) }
     }
 
     // ---------- 扫码登录 ----------
@@ -975,9 +1077,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun qrSendCode(phone: String) {
-        val flow = NativeLogin(loginSettings ?: settings).also { loginFlow = it }
+        if (phone.length != 11) {
+            qrFail("请输入 11 位手机号")
+            return
+        }
+        val flow = loginFlow ?: NativeLogin(loginSettings ?: settings).also { loginFlow = it }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { flow.sendCode(phone) } }
+            if (flow !== loginFlow) return@launch
             result.onSuccess { seconds ->
                 if (seconds == NativeLogin.ALREADY_SIGNED_IN) {
                     loginFlow = null
@@ -989,7 +1096,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         it.copy(qrLogin = it.qrLogin.copy(status = LoginBridge.STATUS_CODE_SENT, message = "", countdown = wait))
                     }
                 }
-            }.onFailure { e -> qrFail(e.message ?: "验证码发送失败") }
+            }.onFailure { e ->
+                if (e is NativeLogin.SecurityVerificationRequired) {
+                    qrFail("这笔登录需要在手机上完成安全验证，请改用验证码登录")
+                } else {
+                    qrFail(e.message ?: "验证码发送失败")
+                }
+            }
         }
     }
 
@@ -1001,14 +1114,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { flow.submit(phone, code) } }
+            if (flow !== loginFlow) return@launch
             result.onSuccess { account ->
                 loginFlow = null
                 finishQrLogin(account)
-            }.onFailure { e -> qrFail(e.message ?: "登录失败，请重试") }
+            }.onFailure { e ->
+                if (e is NativeLogin.SecurityVerificationRequired) {
+                    qrFail("这笔登录需要在手机上完成安全验证，请改用验证码登录")
+                } else {
+                    qrFail(e.message ?: "登录失败，请重试")
+                }
+            }
         }
     }
 
-    /** 成功：先让手机页面看到「已登录」，再关弹窗并切到主界面。 */
+    /** 成功：先让手机页面看到「已登录」，再关掉中转页并切到主界面。 */
     private suspend fun finishQrLogin(account: String, toastText: String? = null) {
         loginBridge?.setStatus(LoginBridge.STATUS_DONE)
         _ui.update { it.copy(qrLogin = it.qrLogin.copy(status = LoginBridge.STATUS_DONE, message = "")) }
@@ -1025,20 +1145,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 第一步：请求短信验证码，成功后开始倒计时。 */
     fun sendLoginCode() {
         val form = _ui.value.login
-        if (form.sending || form.countdown > 0) return
+        if (form.sending || form.submitting || form.countdown > 0) return
         if (form.phone.length != 11) {
-            _ui.update { it.copy(login = form.copy(error = "请输入 11 位手机号")) }
+            showToast(stringsOf(_ui.value.language).invalidPhone)
             return
         }
-        val flow = NativeLogin(loginSettings ?: settings).also { loginFlow = it }
-        _ui.update { it.copy(login = form.copy(sending = true, error = null)) }
+        val flow = loginFlow ?: NativeLogin(loginSettings ?: settings).also { loginFlow = it }
+        _ui.update { it.copy(login = form.copy(sending = true, code = "")) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { flow.sendCode(form.phone) } }
-            android.util.Log.w(
-                "WB-LOGIN",
-                "sendCode phone=***" + form.phone.takeLast(4) +
-                    " ok=" + result.isSuccess + " err=" + (result.exceptionOrNull()?.let { it.javaClass.simpleName + ": " + it.message } ?: "-")
-            )
+            if (flow !== loginFlow) return@launch
             result
                 .onSuccess { seconds ->
                     if (seconds == NativeLogin.ALREADY_SIGNED_IN) {
@@ -1052,10 +1168,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 .onFailure { e ->
-                    _ui.update {
-                        it.copy(login = it.login.copy(sending = false, countdown = 60, error = e.message ?: "验证码发送失败"))
+                    if (e is NativeLogin.SecurityVerificationRequired) {
+                        _ui.update { it.copy(login = it.login.copy(sending = false, verificationUrl = e.pageUrl,
+                            verificationProfile = (loginSettings ?: settings).profileId, resumeSubmit = false)) }
+                        return@onFailure
                     }
-                    startCountdown()
+                    _ui.update { it.copy(login = it.login.copy(sending = false)) }
+                    showToast(e.message ?: "验证码发送失败")
                 }
         }
     }
@@ -1063,19 +1182,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 第二步：提交验证码换取会话。 */
     fun submitLogin() {
         val form = _ui.value.login
-        if (form.submitting) return
-        if (form.code.length < 4) {
-            _ui.update { it.copy(login = form.copy(error = "请输入短信验证码")) }
-            return
-        }
+        val strings = stringsOf(_ui.value.language)
+        if (form.submitting || form.sending) return
+        if (form.phone.length != 11) return showToast(strings.invalidPhone)
+        if (form.code.length < 4) return showToast(strings.missingCode)
         val flow = loginFlow
         if (flow == null) {
-            _ui.update { it.copy(login = form.copy(error = "请先获取验证码")) }
+            showToast(strings.requestCodeFirst)
             return
         }
-        _ui.update { it.copy(login = form.copy(submitting = true, error = null)) }
+        _ui.update { it.copy(login = form.copy(submitting = true)) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { flow.submit(form.phone, form.code) } }
+            if (flow !== loginFlow) return@launch
             result
                 .onSuccess { account ->
                     countdownJob?.cancel()
@@ -1084,35 +1203,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     applySignedIn(account)
                 }
                 .onFailure { e ->
-                    _ui.update { it.copy(login = it.login.copy(submitting = false, error = e.message ?: "登录失败，请重试")) }
+                    if (e is NativeLogin.SecurityVerificationRequired) {
+                        _ui.update { it.copy(login = it.login.copy(submitting = false, verificationUrl = e.pageUrl,
+                            verificationProfile = (loginSettings ?: settings).profileId, resumeSubmit = true)) }
+                        return@onFailure
+                    }
+                    _ui.update { it.copy(login = it.login.copy(submitting = false)) }
+                    showToast(e.message ?: "登录失败，请重试")
                 }
         }
     }
 
-    fun logout() {
-        stopQrLogin()
-        viewModelScope.coroutineContext.cancelChildren()
-        loginSettings = null
-        loginFlow = null
-        countdownJob?.cancel()
-        settings.signOut()
-        (repo as? CloudTaskRepository)?.close()
-        repo = buildRepo()
-        bindRepo()
-        _ui.update {
-            it.copy(
-                overlay = null,
-                login = LoginForm(),
-                loggedIn = false,
-                loginExpiresAt = 0L,
-                usage = null,
-                projects = projectStore.load(),
-                artifactPreviews = emptyMap(),
-                history = emptyList(),
-                toast = "已退出登录"
-            )
+    fun resumeSecurityVerification(completed: Boolean) {
+        val form = _ui.value.login
+        _ui.update { it.copy(login = it.login.copy(verificationUrl = null)) }
+        if (!completed) return
+        val flow = loginFlow ?: return
+        viewModelScope.launch {
+            val signedIn = withContext(Dispatchers.IO) { runCatching { flow.completeWebLogin(form.phone) }.getOrDefault(false) }
+            if (flow !== loginFlow) return@launch
+            if (signedIn) { loginFlow = null; applySignedIn(form.phone) }
+            else if (form.resumeSubmit) submitLogin() else sendLoginCode()
         }
-        clearToastLater()
+    }
+
+    fun logout() {
+        if (!_ui.value.loggedIn) return
+        stopQrLogin()
+        (repo as? CloudTaskRepository)?.close()
+        changeAccount(accountStore.signOutCurrent(settings))
     }
 
     private fun onSessionExpired() {
@@ -1121,7 +1240,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         (repo as? CloudTaskRepository)?.close()
         repo = buildRepo()
         bindRepo()
-        _ui.update { it.copy(overlay = null, login = LoginForm(), loggedIn = false, loginExpiresAt = 0L) }
+        _ui.update { it.copy(overlay = null, login = LoginForm(), busy = false, loggedIn = false, loginExpiresAt = 0L, loginAlert = null) }
         showToast("登录已过期，请重新登录")
     }
 
@@ -1132,10 +1251,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             historyJob?.cancel()
             usageJob?.cancel()
             profileJob?.cancel()
-            _ui.update { UiState(themeColor = settings.themeColor, language = settings.language,
+            _ui.update { prev -> UiState(onboardingCompleted = prev.onboardingCompleted,
+                themeColor = settings.themeColor, language = settings.language,
                 fontScale = settings.fontScale, ttsEnabled = settings.ttsEnabled,
-                hapticsEnabled = settings.hapticsEnabled, glassEnabled = settings.glassEnabled,
-                projects = projectStore.load()) }
+                hapticsEnabled = settings.hapticsEnabled, historyCacheEnabled = historyCacheSettings.enabled,
+                harmony = harmonySettings.read(), projects = projectStore.load(),
+                unknownSourcesAllowed = prev.unknownSourcesAllowed, installMode = prev.installMode,
+                shizukuState = prev.shizukuState, adbHost = prev.adbHost, adbPort = prev.adbPort) }
             candidate.themeColor = _ui.value.themeColor
             candidate.language = _ui.value.language
             candidate.fontScale = _ui.value.fontScale
@@ -1154,11 +1276,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 qrLogin = QrLoginState(),
                 loggedIn = true,
                 loginExpiresAt = settings.sessionExpiresAt,
+                loginAlert = null,
                 toast = toastText ?: "登录成功，已直连 WorkBuddy 云端"
             )
         }
         clearToastLater()
         loadUsage()
+        autoCheckinIfEnabled()
     }
 
     private fun startCountdown() {
@@ -1199,16 +1323,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(hapticsEnabled = enabled) }
     }
 
-    /** 去系统设置允许本应用安装未知来源；打开后回前台会自动刷新状态。 */
-    fun openUnknownSourcesSettings() {
-        val jump = com.wearbuddy.nxym.data.InstallGate.openSettings(getApplication())
-        if (!jump.opened) showToast("这台手表打不开「未知来源」设置页，请改用 HarmonyOS ADB 模式")
+    fun setHistoryCacheEnabled(enabled: Boolean) {
+        historyCacheSettings.enabled = enabled
+        _ui.update { it.copy(historyCacheEnabled = enabled) }
     }
 
-    /** 实验性开关：全局液态玻璃。立即生效，无需重启。 */
-    fun setGlassEnabled(enabled: Boolean) {
-        settings.glassEnabled = enabled
-        _ui.update { it.copy(glassEnabled = enabled) }
+    fun setHarmonyOptions(options: HarmonyOptions) {
+        harmonySettings.write(options)
+        _ui.update { it.copy(harmony = options) }
+        setForeground(foregroundRequested)
+    }
+
+    fun setAutoCheckin(enabled: Boolean) {
+        if (!_ui.value.loggedIn) return
+        settings.autoCheckin = enabled
+        _ui.update { it.copy(autoCheckin = enabled) }
+        if (enabled) autoCheckinIfEnabled()
+    }
+
+    /** 去系统设置允许本应用安装未知来源；打开后回前台会自动刷新状态。 */
+    fun openUnknownSourcesSettings() {
+        val jump = InstallGate.openSettings(getApplication())
+        if (!jump.opened) showToast("这台手表打不开「未知来源」设置页，请改用 HarmonyOS ADB 模式")
     }
 
     // ---------- 应用内安装 ----------
@@ -1250,9 +1386,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 安装体检：装不上时用来回答「到底是哪一层拦的」。
-     *
-     * 连上 adbd 后把调用身份、pm 是否存在、未知来源/ADB 校验/安装确认三个开关的当前值、
-     * 安装器冻结状态、存储余量一次问清楚，摘要显示在对话框里，完整报告写进
+     * 连上 adbd 后把调用身份、pm 是否存在、三个开关的当前值、安装器冻结状态、
+     * 存储余量一次问清楚，摘要显示在对话框里，完整报告写进
      * `Download/Wearbuddy/install-check.txt`。
      */
     fun diagnoseInstall() {
@@ -1272,11 +1407,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- 登录时效提醒 ----------
+
+    /**
+     * 开屏检查登录时效：剩不到 3 天 / 1 天 / 12 小时时提醒。
+     * 同一份凭据只在跨到更紧急的一档时再弹，记录存在 [CloudSettings.expiryNotice]；
+     * 重新登录或换账号后截止时间变化，会重新计算。
+     */
+    private fun maybeAlertLoginExpiry() {
+        val state = _ui.value
+        if (!state.loggedIn) return
+        val expiresAt = state.loginExpiresAt
+        val level = SessionValidity.level(expiresAt)
+        if (!SessionValidity.shouldNotify(level, settings.expiryNotice, expiresAt)) return
+        settings.expiryNotice = SessionValidity.noticeRecord(level, expiresAt)
+        _ui.update { it.copy(loginAlert = level) }
+    }
+
+    /** 关掉开屏提醒；界面随后再继续检查更新，保证提醒排在更新弹窗前面。 */
+    fun dismissLoginAlert() = _ui.update { it.copy(loginAlert = null) }
+
     // ---------- 导航 / 生命周期 ----------
+
+    fun completeOnboarding() {
+        CloudSettings.setOnboardingCompleted(getApplication(), true)
+        _ui.update { it.copy(onboardingCompleted = true) }
+        autoCheckinIfEnabled()
+    }
 
     fun openAbout() = _ui.update { it.copy(overlay = Overlay.About) }
 
     fun openStorage() = _ui.update { it.copy(overlay = Overlay.Storage) }
+    fun openHarmony() = _ui.update { it.copy(overlay = Overlay.Harmony) }
+
+    /** 积分明细：从设置页积分卡进入，进页面即刷新一次用量。 */
+    fun openCredits() {
+        _ui.update { it.copy(overlay = Overlay.Credits) }
+        loadUsage()
+    }
 
     fun openArtifacts() {
         _ui.update { it.copy(overlay = Overlay.Artifacts) }
@@ -1302,7 +1470,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     internal fun toggleSessionPin(id: String): Set<String> {
         val pinned = settings.pinnedSessions
-        return (if (id in pinned) pinned - id else pinned + id).also { settings.pinnedSessions = it }
+        val nowPinned = id !in pinned
+        val updated = if (nowPinned) pinned + id else pinned - id
+        settings.pinnedSessions = updated
+        _ui.update { it.copy(pinnedIds = updated) }
+        val cloud = repo as? CloudTaskRepository
+        if (cloud != null) {
+            viewModelScope.launch { runCatching { cloud.pinSession(id, nowPinned) } }
+        }
+        return updated
+    }
+
+    fun shareTask(task: Task, onSharePayload: (String) -> Unit) {
+        if (_ui.value.busy) return
+        _ui.update { it.copy(busy = true) }
+        val cloud = repo as? CloudTaskRepository
+        viewModelScope.launch {
+            val payload = runCatching {
+                cloud?.shareSession(task.id, task.title, task.messages) ?: task.title
+            }.getOrDefault(task.title)
+            _ui.update { it.copy(busy = false) }
+            onSharePayload(payload)
+        }
     }
 
     fun openAgents() {
@@ -1315,35 +1504,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loadCheckin()
     }
 
-    /** 积分明细：从设置页积分卡进入，进页面即刷新一次用量。 */
-    fun openCredits() {
-        _ui.update { it.copy(overlay = Overlay.Credits) }
-        loadUsage()
-    }
-
-    // ---------- 登录时效提醒 ----------
-
-    /**
-     * 开屏检查登录时效：剩不到 3 天 / 1 天 / 12 小时时提醒。
-     * 同一份凭据只在跨到更紧急的一档时再弹，记录存在 [CloudSettings.expiryNotice]；
-     * 重新登录或换账号后截止时间变化，会重新计算。
-     */
-    private fun maybeAlertLoginExpiry() {
-        val state = _ui.value
-        if (!state.loggedIn) return
-        val expiresAt = state.loginExpiresAt
-        val level = SessionValidity.level(expiresAt)
-        if (!SessionValidity.shouldNotify(level, settings.expiryNotice, expiresAt)) return
-        settings.expiryNotice = SessionValidity.noticeRecord(level, expiresAt)
-        _ui.update { it.copy(loginAlert = level) }
-    }
-
-    /** 关掉开屏提醒；界面随后再继续检查更新，保证提醒排在更新弹窗前面。 */
-    fun dismissLoginAlert() = _ui.update { it.copy(loginAlert = null) }
-
     fun openGrowthPlan() = _ui.update { it.copy(overlay = Overlay.GrowthPlan) }
 
     fun openCloudTools() = _ui.update { it.copy(overlay = Overlay.CloudTools) }
+
+    internal fun openAutomationEditor(entry: com.wearbuddy.nxym.data.CloudEntry?) = _ui.update {
+        it.copy(overlay = Overlay.AutomationEditor(entry?.id, entry?.title.orEmpty(), entry?.configuration.orEmpty(), entry?.summary.orEmpty(),
+            it.overlay ?: Overlay.CloudTools))
+    }
+
+    internal suspend fun saveAutomation(id: String?, body: org.json.JSONObject) {
+        val origin = settings
+        cloudWrite.lock()
+        try {
+            withContext(Dispatchers.IO) { WorkBuddyCloudClient(origin).saveScheduledTask(id, body) }
+        } finally {
+            _cloudRevisions.update { it + (CloudTool.Automations to ((it[CloudTool.Automations] ?: 0) + 1)) }
+            cloudWrite.unlock()
+        }
+    }
 
     private val _cloudRevisions = MutableStateFlow<Map<CloudTool, Int>>(emptyMap())
     internal val cloudRevisions = _cloudRevisions.asStateFlow()
@@ -1357,6 +1536,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val parent = it.overlay as? CloudModule ?: return@update it
         it.copy(overlay = CloudModule(destination, parent, entry))
     }
+
+    internal suspend fun loadCloudEntryDetails(destination: CloudDestination, entry: CloudEntry) =
+        withContext(Dispatchers.IO) { WorkBuddyCloudClient(settings).cloudEntryDetails(destination, entry) }
 
     internal suspend fun loadCloudTool(destination: CloudDestination, cursor: String?, query: String) =
         withContext(Dispatchers.IO) { WorkBuddyCloudClient(settings).loadCloudPage(destination, cursor, query) }
@@ -1416,71 +1598,86 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadCheckin() {
-        if (_ui.value.checkinLoading || !_ui.value.loggedIn) return
-        _ui.update { it.copy(checkinLoading = true, checkinError = null) }
-        viewModelScope.launch {
-            runCatching { repo.checkinStatus() }
-                .onSuccess { info -> _ui.update { it.copy(checkinLoading = false, checkin = info) } }
-                .onFailure { e ->
-                    _ui.update { it.copy(checkinLoading = false, checkinError = e.message ?: "签到状态加载失败") }
-                }
-        }
+    private fun checkinToday() = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+
+    private fun autoCheckinIfEnabled() {
+        val state = _ui.value
+        if (!state.autoCheckin || !state.onboardingCompleted) return
+        if (checkinDay == checkinToday() && state.checkin?.todayCheckedIn == true) return
+        loadCheckin()
     }
 
     /** 设置页展示签到状态用：已加载过就不重复请求。 */
     fun loadCheckinIfNeeded() {
-        if (_ui.value.checkin != null) return
+        if (checkinDay == checkinToday() && _ui.value.checkin != null) return
         loadCheckin()
     }
 
     fun claimCheckin() {
-        if (_ui.value.checkinLoading || !_ui.value.loggedIn) return
-        _ui.update { it.copy(checkinLoading = true, checkinError = null) }
+        val info = _ui.value.checkin ?: return
+        if (info.active && !info.todayCheckedIn) loadCheckin(manual = true)
+    }
+
+    /** 自动与手动共用单次请求。切换账号、退出登录后，不再写入旧账号的签到结果。 */
+    private fun loadCheckin(manual: Boolean = false) {
+        val state = _ui.value
+        if (state.checkinLoading || !state.loggedIn) return
+        val source = repo
+        val day = checkinToday()
+        _ui.update { it.copy(checkinLoading = true, checkinError = null, checkin = it.checkin.takeIf { day == checkinDay }) }
         viewModelScope.launch {
-            runCatching { repo.claimCheckin() }
-                .onSuccess { info ->
-                    _ui.update { it.copy(checkinLoading = false, checkin = info, toast = "签到成功") }
-                    clearToastLater()
-                    loadUsage()
+            try {
+                val info = if (manual) state.checkin else source.checkinStatus()
+                if (repo !== source) return@launch
+                checkinDay = day
+                _ui.update { it.copy(checkin = info) }
+                if (info?.active == true && !info.todayCheckedIn && (manual || _ui.value.autoCheckin)) {
+                    val claimed = source.claimCheckin() ?: error("签到失败")
+                    if (repo !== source) return@launch
+                    _ui.update { it.copy(checkin = claimed) }
+                    if (manual) showToast(if (state.language == CloudSettings.LANG_ZH) "签到成功" else "Checked in")
+                    loadUsage(refresh = true)
                 }
-                .onFailure { e ->
-                    _ui.update { it.copy(checkinLoading = false, checkinError = e.message ?: "签到失败") }
-                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (repo === source) _ui.update { it.copy(checkinError = e.message ?: "签到失败") }
+            } finally {
+                if (repo === source) _ui.update { it.copy(checkinLoading = false) }
+            }
         }
     }
 
     fun closeOverlay() {
+        (repo as? CloudTaskRepository)?.setVisibleConversation(null)
         // 离开登录页：顺手关掉扫码中转页，别让端口一直开着。
         if (_ui.value.overlay == Overlay.Login) releaseBridge()
         if (_ui.value.overlay == Overlay.Login && (_ui.value.login.sending || _ui.value.login.submitting)) return
         loginSettings = null
         historyJob?.cancel()
         val state = _ui.value
-        if (state.overlay is CloudModule) {
-            _ui.update { it.copy(overlay = state.overlay.returnTo) }
-            return
-        }
-        val parent = when (val child = state.overlay) {
-            Overlay.ModelPicker -> state.modelPickerReturnId?.let(Overlay::TaskDetail) ?: Overlay.NewChat
-            is Overlay.Compose -> child.taskId?.let(Overlay::TaskDetail) ?: Overlay.NewChat
-            Overlay.Workspace -> state.workspace?.taskId?.let(Overlay::TaskDetail) ?: Overlay.NewChat
-            else -> null
-        }
+        val current = state.overlay ?: return
+        val parent = parentOverlayOf(current, state)
         if (parent != null) {
             _ui.update {
                 it.copy(
                     overlay = parent,
-                    modelPickerReturnId = null,
-                    workspace = if (state.overlay is Overlay.Workspace) null else it.workspace
+                    modelPickerReturnId = if (current == Overlay.ModelPicker) null else it.modelPickerReturnId,
+                    workspace = if (current == Overlay.Workspace) null else it.workspace
                 )
             }
             if (parent is Overlay.TaskDetail) startHistoryWatcher(parent.id)
         } else {
             _ui.update {
-                it.copy(overlay = null, history = emptyList(), replyDraft = "", modelPickerReturnId = null,
-                    loginMethod = LoginMethod.CODE, qrLogin = QrLoginState(),
-                    workspace = if (state.overlay is Overlay.Workspace) null else it.workspace)
+                it.copy(
+                    overlay = null,
+                    history = emptyList(),
+                    replyDraft = "",
+                    modelPickerReturnId = null,
+                    loginMethod = LoginMethod.CODE,
+                    qrLogin = QrLoginState(),
+                    workspace = if (current == Overlay.Workspace) null else it.workspace
+                )
             }
         }
     }
@@ -1488,17 +1685,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearToast() = _ui.update { it.copy(toast = null) }
 
     fun setForeground(foreground: Boolean) {
-        foregroundNow = foreground
-        repo.setForeground(foreground)
-        if (foreground) {
+        foregroundRequested = foreground
+        val interactive = getApplication<Application>().getSystemService(android.os.PowerManager::class.java).isInteractive
+        foregroundNow = foreground && (!_ui.value.harmony.enabled || interactive)
+        repo.setForeground(foregroundNow)
+        if (foregroundNow) {
             // 刚从系统设置回来时，安装权限可能已经变了，重新读一次。
-            val allowed = com.wearbuddy.nxym.data.InstallGate.allowed(getApplication())
+            val allowed = InstallGate.allowed(getApplication())
             if (allowed != _ui.value.unknownSourcesAllowed) {
                 _ui.update { it.copy(unknownSourcesAllowed = allowed) }
             }
             // 回到前台顺带看一眼登录时效，跨过 3 天 / 1 天 / 12 小时阈值时补一次提醒。
             maybeAlertLoginExpiry()
             viewModelScope.launch { repo.refreshSessions() }
+            autoCheckinIfEnabled()
         }
     }
 
@@ -1510,7 +1710,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         speech.speak(spoken)
     }
 
-    private fun showToast(text: String) {
+    fun showToast(text: String) {
         _ui.update { it.copy(toast = text) }
         clearToastLater()
     }
@@ -1518,7 +1718,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun clearToastLater() {
         toastJob?.cancel()
         toastJob = viewModelScope.launch {
-            delay(4000)
+            delay(if ((_ui.value.toast?.length ?: 0) > 16) 4200L else 2600L)
             _ui.update { it.copy(toast = null) }
         }
     }
@@ -1531,6 +1731,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         /** 详情页打开期间回拉历史的间隔。 */
         private const val HISTORY_REFRESH_INTERVAL = 3_000L
     }
+}
+
+/** 计算覆盖层页面的直接父级页面（手势返回栈与 closeOverlay 共用，避免返回瞬间露出底层会话页）。 */
+internal fun parentOverlayOf(overlay: Overlay, state: UiState): Overlay? = when (overlay) {
+    is Overlay.AutomationEditor -> overlay.returnTo
+    is CloudModule -> overlay.returnTo
+    Overlay.ModelPicker -> state.modelPickerReturnId?.let(Overlay::TaskDetail) ?: Overlay.NewChat
+    is Overlay.Compose -> overlay.taskId?.let(Overlay::TaskDetail) ?: Overlay.NewChat
+    Overlay.Workspace -> state.workspace?.taskId?.let(Overlay::TaskDetail) ?: Overlay.NewChat
+    Overlay.Login -> if (state.loggedIn) Overlay.Accounts else null
+    else -> null
 }
 
 /**

@@ -20,9 +20,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
-import androidx.wear.compose.material3.SurfaceTransformation
-import androidx.wear.compose.material3.lazy.rememberTransformationSpec
-import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
@@ -32,8 +29,9 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
-import com.wearbuddy.nxym.data.ChatHistoryCache
+import com.wearbuddy.nxym.presentation.BackEdgeButton
 import com.wearbuddy.nxym.presentation.LocalStrings
 import com.wearbuddy.nxym.presentation.SectionCard
 import com.wearbuddy.nxym.presentation.plus
@@ -43,19 +41,21 @@ import java.util.Locale
 
 /** 存储空间（覆盖页）：缓存/数据占用 + 清除缓存。 */
 @Composable
-fun StorageScreen(modifier: Modifier = Modifier) {
+fun StorageScreen(modifier: Modifier = Modifier, onBack: () -> Unit = {}) {
     val s = LocalStrings.current
     val context = LocalContext.current
     val listState = rememberTransformingLazyColumnState()
-    val transformation = rememberTransformationSpec()
     val haptic = rememberClickHaptic()
-    val chatCache = remember(context) { ChatHistoryCache(context) }
     var cacheBytes by remember { mutableStateOf(dirSize(context.cacheDir)) }
-    var dataBytes by remember { mutableStateOf(dirSize(context.filesDir)) }
-    var chatUsage by remember { mutableStateOf(chatCache.usage()) }
+    var dataBytes by remember { mutableStateOf(dirSize(context.filesDir) + dirSize(context.noBackupFilesDir)) }
     var confirming by remember { mutableStateOf(false) }
 
-    ScreenScaffold(scrollState = listState, modifier = modifier) { padding ->
+    ScreenScaffold(
+        scrollState = listState,
+        modifier = modifier,
+        contentPadding = PaddingValues(0.dp),
+        edgeButton = { BackEdgeButton(onBack) }
+    ) { padding ->
         TransformingLazyColumn(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -63,12 +63,14 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                 start = 14.dp,
                 end = 14.dp,
                 top = 26.dp,
-                bottom = 40.dp
+                bottom = 8.dp
             )
         ) {
             item {
                 ListHeader(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        ,
                     transformation = null
                 ) {
                     Text(s.storageTitle)
@@ -78,10 +80,10 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                 SectionCard(
                     title = s.storageTitle,
                     shape = RoundedCornerShape(16.dp),
-                    transformation = SurfaceTransformation(transformation),
+                    transformation = null,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .transformedHeight(this, transformation)
+                        
                 ) {
                     Text(
                         "${s.storageCache}: ${formatSize(cacheBytes)}",
@@ -90,11 +92,6 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "${s.storageData}: ${formatSize(dataBytes)}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "${s.storageChats}: ${chatUsage.conversations} · ${formatSize(chatUsage.bytes)}",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -107,8 +104,8 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
+                        ,
+                    transformation = null
                 ) {
                     Icon(
                         Icons.Rounded.Delete,
@@ -120,40 +117,16 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                 }
             }
             item {
-                FilledTonalButton(
-                    onClick = {
-                        haptic()
-                        chatCache.clearAll()
-                        chatUsage = chatCache.usage()
-                        cacheBytes = dirSize(context.cacheDir)
-                        dataBytes = dirSize(context.filesDir)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
-                ) {
-                    Icon(
-                        Icons.Rounded.Delete,
-                        contentDescription = null,
-                        modifier = Modifier.size(ButtonDefaults.IconSize)
-                    )
-                    Spacer(Modifier.size(6.dp))
-                    Text(s.clearChats, maxLines = 1)
-                }
-            }
-            item {
                 Button(
                     onClick = {
                         haptic()
                         cacheBytes = dirSize(context.cacheDir)
-                        dataBytes = dirSize(context.filesDir)
-                        chatUsage = chatCache.usage()
+                        dataBytes = dirSize(context.filesDir) + dirSize(context.noBackupFilesDir)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
+                        ,
+                    transformation = null
                 ) {
                     Icon(
                         Icons.Rounded.Refresh,
@@ -175,9 +148,7 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                 AlertDialogDefaults.ConfirmButton(
                     onClick = {
                         context.cacheDir?.deleteRecursively()
-                        chatCache.clearAll()
                         cacheBytes = dirSize(context.cacheDir)
-                        chatUsage = chatCache.usage()
                         confirming = false
                     }
                 )

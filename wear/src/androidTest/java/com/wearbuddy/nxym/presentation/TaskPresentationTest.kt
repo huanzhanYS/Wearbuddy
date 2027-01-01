@@ -54,6 +54,48 @@ class TaskPresentationTest {
         saveScreenshot("compact-tasks.png")
     }
 
+    @Test fun draftAttachmentsRequireLongPressThenTapToRemove() {
+        val image = File(context.cacheDir, "picker-preview.png")
+        image.outputStream().use { Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+            .compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val file = Artifact(image.name, android.net.Uri.fromFile(image).toString(), "image/png")
+        val files = androidx.compose.runtime.mutableStateOf(listOf(file, Artifact("app.apk", "content://example/app.apk")))
+        try {
+            compose.setContent { WearbuddyTheme {
+                Box(Modifier.fillMaxSize().padding(30.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    AttachmentStrip(files.value, onRemove = { files.value = files.value - it })
+                }
+            } }
+            val tile = compose.onNodeWithContentDescription(image.name)
+            tile.performClick()
+            compose.onNodeWithContentDescription(stringsOf("zh").back).performClick()
+            tile.performTouchInput { longClick() }
+            compose.onNodeWithText("删除").assertIsDisplayed()
+            assertEquals(2, files.value.size)
+            tile.performClick()
+            tile.assertDoesNotExist()
+            assertEquals("app.apk", files.value.single().name)
+        } finally { image.delete() }
+    }
+
+    @Test fun messageWidthFollowsTextAndLongMessagesExpand() {
+        val body = "这是完整的消息。".repeat(12)
+        compose.setContent { WearbuddyTheme {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 30.dp)) {
+                MessageBubble(ChatMessage(ChatRole.USER, "好"), Modifier.testTag("short"))
+                MessageBubble(ChatMessage(ChatRole.USER, body), Modifier.testTag("long"))
+            }
+        } }
+        val short = compose.onNodeWithTag("short").getUnclippedBoundsInRoot()
+        val long = compose.onNodeWithTag("long")
+        val collapsed = long.getUnclippedBoundsInRoot()
+        assertTrue(short.right - short.left < (collapsed.right - collapsed.left) / 2)
+        long.performClick()
+        assertTrue(long.getUnclippedBoundsInRoot().let { it.bottom - it.top } > collapsed.bottom - collapsed.top)
+        long.performClick()
+        assertEquals(collapsed.bottom - collapsed.top, long.getUnclippedBoundsInRoot().let { it.bottom - it.top })
+    }
+
     @Test fun messageLongPressCopiesAllText() {
         val text = "完整回复\n第二行：报告已经生成。"
         compose.setContent { WearbuddyTheme { CompositionLocalProvider(LocalStrings provides stringsOf("zh")) {
@@ -106,10 +148,12 @@ class TaskPresentationTest {
         }
         assertTrue("The introduction heading should contain white glyphs", white > 10)
         saveScreenshot("about-introduction.png")
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("柠檬昼"))
-        compose.onNodeWithText("柠檬昼").assertIsDisplayed()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Oride"))
+        compose.onNodeWithText("Oride").assertIsDisplayed()
         compose.onNodeWithText("开发者").assertIsDisplayed()
         saveScreenshot("about-developer.png")
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("法律协议"))
+        compose.onNodeWithText("法律协议").assertIsDisplayed()
         compose.onNode(hasScrollAction()).performTouchInput { swipeUp() }
         compose.onNodeWithText("返回").assertIsDisplayed().performClick()
         compose.runOnIdle { assertTrue(wentBack) }

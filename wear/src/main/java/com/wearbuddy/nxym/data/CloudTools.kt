@@ -5,13 +5,13 @@ import org.json.JSONObject
 import java.net.URLEncoder
 
 internal enum class CloudTool {
-    Messages, Automations, RunHistory, Plugins, PluginMarket, Experts,
+    Messages, Automations, RunHistory, AllRunHistory, TaskShares, SkillMarket, Plugins, PluginMarket, Experts,
     Connectors, Contacts, Spaces, SpaceFiles, Documents, Shares, Agents, AgentAssets, AgentConnectors,
     Skills, Credits, Badges, Buddies, Travel, Streak
 }
 
 internal enum class CloudCommand {
-    MarkRead, MarkAllRead, Run, Enable, Disable, Delete, Install, Uninstall, SwitchBuddy
+    MarkRead, MarkAllRead, Run, Enable, Disable, Delete, Install, Uninstall, SwitchBuddy, ClaimTravel
 }
 
 internal class CloudAccessException : IllegalStateException()
@@ -25,11 +25,12 @@ internal data class CloudEntry(
     val installSource: String = "",
     val childIds: List<String> = emptyList(),
     val isFolder: Boolean = false,
-    val website: String = "",
+    val configuration: String = "",
     /** 详情页逐行展示的键值（如积分包的剩余 / 状态 / 到期）。 */
     val details: List<Pair<String, String>> = emptyList(),
     /** 详情页的进度值（0..1），为空则不画进度条。 */
-    val progress: Float? = null
+    val progress: Float? = null,
+    val website: String = ""
 )
 
 internal data class CloudPage(
@@ -45,8 +46,8 @@ internal data class CloudDestination(
     val parent: CloudEntry? = null
 )
 
-private const val MESSAGES = "/portal/msg-center/message"
-private const val SCHEDULES = "/webapi/scheduler/tasks"
+private const val MESSAGES = "/v2/msg-center/message"
+internal const val SCHEDULES = "/v2/as/scheduler/tasks"
 private const val PLUGINS = "/console/as/user/plugins"
 private const val AGENTS = "/v2/user/cloudagent/agents"
 private const val SKILLS = "/v2/user-asset/skill"
@@ -82,6 +83,7 @@ internal fun WorkBuddyCloudClient.loadCloudPage(
             val data = toolData("GET", "$SCHEDULES?page=$page&pageSize=20&ownerType=personal&agentType=all")
             data.page("tasks", page) { item ->
                 item.entry("id", "name")?.copy(
+                    configuration = item.toString(),
                     summary = item.text("scheduleDesc", "schedule_desc", "cronExpr", "cron_expr"),
                     description = listOf(
                         item.text("description"),
@@ -96,6 +98,29 @@ internal fun WorkBuddyCloudClient.loadCloudPage(
                 )
             }
         }
+        CloudTool.TaskShares -> toolData("GET", "/v2/as/tasks/shares?page=$page&pageSize=20")
+            .page("records", page) { item ->
+                item.entry("code", "name", "title", "code")?.copy(
+                    summary = item.text("createdAt", "created_at"),
+                    description = item.text("expireTime", "expire_time"),
+                    website = item.text("shareUrl", "share_url").takeIf { it.startsWith("https://") }.orEmpty(),
+                    commands = listOf(CloudCommand.Delete))
+            }
+        CloudTool.SkillMarket -> {
+            val data = toolData("POST", "/portal/operation-platform/market/skill/list", JSONObject()
+                .put("page", page).put("page_size", 20).put("keyword", query))
+            data.page("skills", page) { item ->
+                item.entry("skill_id", "display_name_zh", "display_name", "name", "title")?.copy(
+                    summary = item.text("version", "latest_version"),
+                    description = item.text("description_zh", "description"),
+                    installSource = item.text("version", "latest_version"),
+                    commands = if (item.optBoolean("installed")) emptyList() else listOf(CloudCommand.Install))
+            }
+        }
+        CloudTool.AllRunHistory -> toolData("GET", "/v2/as/scheduler/my-tasks/logs?page=$page&pageSize=20&withSummary=true")
+            .page("logs", page) { item -> item.entry("id", "taskName", "task_name", "startTime", "start_time")?.copy(
+                summary = item.text("status"), description = listOf(item.text("summary"), item.text("errorMsg", "error_msg"))
+                    .filter(String::isNotBlank).joinToString("\n")) }
         CloudTool.RunHistory -> {
             val id = segment(requireNotNull(destination.parent).id)
             toolData("GET", "$SCHEDULES/$id/logs?page=$page&pageSize=20").page("logs", page) { item ->
@@ -247,7 +272,7 @@ internal fun WorkBuddyCloudClient.loadCloudPage(
         }
         CloudTool.Travel -> {
             val data = toolData("GET", "/activity/growth/buddy/travel/records?page=$page&page_size=20")
-            data.page("records", page) { item ->
+            val result = data.page("records", page) { item ->
                 val location = item.optJSONObject("location")
                 val title = location?.text("name", "title").orEmpty().ifBlank { item.text("location_name") }
                 val id = item.text("id", "record_id", "depart_at")
@@ -256,6 +281,8 @@ internal fun WorkBuddyCloudClient.loadCloudPage(
                     item.optJSONObject("letter")?.text("text").orEmpty()
                 )
             }
+            if (page == 1) result.copy(entries = listOf(CloudEntry("travel-reward", "旅行奖励", commands = listOf(CloudCommand.ClaimTravel))) + result.entries)
+            else result
         }
         CloudTool.Streak -> loadGrowthStreak()
     }
@@ -271,6 +298,22 @@ internal fun WorkBuddyCloudClient.runCloudCommand(tool: CloudTool, entry: CloudE
                 else -> error("Unsupported message action")
             }
             toolMutation("POST", "$MESSAGES/read", body, productCode = true)
+        }
+        CloudTool.TaskShares -> {
+            require(command == CloudCommand.Delete)
+            toolMutation("POST", "/v2/as/tasks/shares/$id/delete", JSONObject())
+        }
+        CloudTool.SkillMarket -> {
+            require(command == CloudCommand.Install)
+            val skill = requireNotNull(entry)
+            val data = toolData("POST", "$SKILLS/install", JSONObject().put("items", JSONArray().put(
+                JSONObject().put("source", "market").put("asset_id", skill.id).put("version", skill.installSource))))
+            val failures = data.optJSONArray("failed")
+            check(failures == null || failures.length() == 0) { "技能安装失败" }
+        }
+        CloudTool.Travel -> {
+            require(command == CloudCommand.ClaimTravel)
+            toolMutation("POST", "/activity/growth/buddy/travel/claim", JSONObject(), productCode = true)
         }
         CloudTool.Automations -> when (command) {
             CloudCommand.Run -> toolMutation("POST", "$SCHEDULES/$id/trigger", JSONObject())
@@ -323,6 +366,19 @@ internal fun WorkBuddyCloudClient.runCloudCommand(tool: CloudTool, entry: CloudE
         }
         else -> error("This feature has no write operation")
     }
+}
+
+internal fun WorkBuddyCloudClient.cloudEntryDetails(destination: CloudDestination, entry: CloudEntry): CloudEntry {
+    val data = when (destination.tool) {
+        CloudTool.Automations -> toolData("GET", "$SCHEDULES/${segment(entry.id)}")
+        CloudTool.RunHistory -> toolData("GET", "$SCHEDULES/${segment(requireNotNull(destination.parent).id)}/logs/${segment(entry.id)}")
+        else -> return entry
+    }
+    return if (destination.tool == CloudTool.Automations) entry.copy(configuration = data.toString(),
+        description = listOf(data.text("description"), data.optJSONObject("agentConfig")?.text("prompt").orEmpty(),
+            data.text("nextRunAt", "next_run_at")).filter(String::isNotBlank).joinToString("\n"))
+    else entry.copy(description = listOf(data.text("agentInput", "agent_input"), data.text("agentOutput", "agent_output"),
+        data.text("summary"), data.text("errorMsg", "error_msg")).filter(String::isNotBlank).joinToString("\n\n"))
 }
 
 internal fun WorkBuddyCloudClient.toolData(

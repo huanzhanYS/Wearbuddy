@@ -1,8 +1,11 @@
 package com.wearbuddy.nxym.presentation.screens
 
+import com.wearbuddy.nxym.presentation.collectAsScreenState
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,7 +16,6 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -21,14 +23,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
-import androidx.wear.compose.material3.SurfaceTransformation
-import androidx.wear.compose.material3.lazy.rememberTransformationSpec
-import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.ButtonDefaults
@@ -40,7 +40,11 @@ import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import com.wearbuddy.nxym.data.CloudSettings
+import com.wearbuddy.nxym.presentation.BackEdgeButton
 import com.wearbuddy.nxym.presentation.EmptyHint
 import com.wearbuddy.nxym.presentation.LocalStrings
 import com.wearbuddy.nxym.presentation.StatusBadge
@@ -53,7 +57,7 @@ import kotlinx.coroutines.CancellationException
 /** 会话管理（覆盖页）：列出云端会话，可归档或删除。 */
 @Composable
 fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
-    val state by actions.ui.collectAsState()
+    val state by actions.ui.collectAsScreenState()
     val s = LocalStrings.current
     val listState = rememberTransformingLazyColumnState()
     val transformation = rememberTransformationSpec()
@@ -110,7 +114,21 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
         selected = null
     }
 
-    ScreenScaffold(scrollState = listState, modifier = modifier) { padding ->
+    ScreenScaffold(
+        scrollState = listState,
+        modifier = modifier,
+        contentPadding = PaddingValues(0.dp),
+        edgeButton = {
+            BackEdgeButton {
+                if (task != null) {
+                    confirmDelete = false
+                    selected = null
+                } else {
+                    actions.closeOverlay()
+                }
+            }
+        }
+    ) { padding ->
         TransformingLazyColumn(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -118,7 +136,7 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                 start = 14.dp,
                 end = 14.dp,
                 top = 26.dp,
-                bottom = 40.dp
+                bottom = 8.dp
             )
         ) {
             item {
@@ -136,12 +154,12 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
 
             if (task == null) {
                 item {
-                    FilledTonalButton(onClick = searchInput, modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation), transformation = SurfaceTransformation(transformation)) {
+                    FilledTonalButton(onClick = searchInput, shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
                         Text(query.ifBlank { searchLabel }, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (query.isNotBlank()) item {
-                    FilledTonalButton(onClick = { query = "" }, modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation), transformation = SurfaceTransformation(transformation)) {
+                    FilledTonalButton(onClick = { query = "" }, modifier = Modifier.fillMaxWidth()) {
                         Text(if (english) "Clear search" else "清除搜索")
                     }
                 }
@@ -161,27 +179,22 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                         )
                     }
                     items(sorted, key = { it.id }) { item ->
-                        Card(
-                            onClick = {
-                                haptic()
-                                selected = item.id
-                            },
+                        FilledTonalButton(
+                            onClick = { haptic(); selected = item.id },
                             modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                            shape = CircleShape,
                             transformation = SurfaceTransformation(transformation),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer
-                            ),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
                                     if (item.id in pinned) "📌 ${item.title}" else item.title,
                                     style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                                    textAlign = TextAlign.Center, maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                                 )
-                                Spacer(Modifier.size(8.dp))
                                 StatusBadge(item.status)
                             }
                         }
@@ -191,22 +204,18 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                 item {
                     FilledTonalButton(
                         onClick = { actions.openTask(task.id) },
-                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                        transformation = SurfaceTransformation(transformation)
+                        modifier = Modifier.fillMaxWidth()
                     ) { Text(if (english) "Open session" else "打开会话") }
                 }
                 item {
-                    FilledTonalButton(onClick = renameInput, enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                        transformation = SurfaceTransformation(transformation)) {
+                    FilledTonalButton(onClick = renameInput, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
                         Text(renameLabel)
                     }
                 }
                 item {
                     FilledTonalButton(
                         onClick = { pinned = actions.toggleSessionPin(task.id) },
-                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                        transformation = SurfaceTransformation(transformation)
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(if (task.id in pinned) {
                             if (english) "Unpin on watch" else "取消腕上置顶"
@@ -228,8 +237,8 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                             actions.archiveTask(task.id)
                         },
                         enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                        transformation = SurfaceTransformation(transformation)
+                        modifier = Modifier.fillMaxWidth(),
+                        transformation = null
                     ) {
                         Icon(
                             Icons.Rounded.Archive,
@@ -247,8 +256,8 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                             confirmDelete = true
                         },
                         enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                        transformation = SurfaceTransformation(transformation),
+                        modifier = Modifier.fillMaxWidth(),
+                        transformation = null,
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer,
                             contentColor = MaterialTheme.colorScheme.onErrorContainer
@@ -270,8 +279,8 @@ fun SessionsScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                             selected = null
                         },
                         enabled = !state.busy,
-                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                        transformation = SurfaceTransformation(transformation)
+                        modifier = Modifier.fillMaxWidth(),
+                        transformation = null
                     ) {
                         Text(s.cancel, maxLines = 1)
                     }

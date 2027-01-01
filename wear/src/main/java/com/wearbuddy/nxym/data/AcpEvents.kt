@@ -49,13 +49,15 @@ internal class AcpEvents(private val sessionId: String, private val conversation
         messages.toList(), files.values.toList(), status, error, ask
     )
 
-    @Synchronized fun beginTurn(text: String) {
+    @Synchronized fun hasUrgentUpdate(): Boolean = status != TaskStatus.WORKING || ask != null
+
+    @Synchronized fun beginTurn(text: String, attachments: List<Artifact> = emptyList()) {
         status = TaskStatus.WORKING
         error = null
         ask = null
         resolvedAsks.clear()
         answeredRpcIds.clear()
-        messages += ChatMessage(ChatRole.USER, text)
+        messages += ChatMessage(ChatRole.USER, text, attachments)
         expectedUserEcho = text
         boundary = true
     }
@@ -150,7 +152,7 @@ internal class AcpEvents(private val sessionId: String, private val conversation
         }
         if (role != null) {
             val content = update.opt("content")
-            collectLinks(content)
+            if (role != ChatRole.USER) collectLinks(content)
             val text = textOf(content, hidePromptContext = role == ChatRole.USER)
             if (role == ChatRole.USER && expectedUserEcho != null) {
                 val remaining = expectedUserEcho!!
@@ -160,12 +162,25 @@ internal class AcpEvents(private val sessionId: String, private val conversation
                 }
                 expectedUserEcho = null
             }
-            // Whitespace-only chunks are significant between words.
-            if (text.isNotEmpty()) {
-                val last = messages.lastOrNull()
+            val last = messages.lastOrNull()
+            // A server can echo the file blocks after the complete text of our own prompt.
+            if (!history && boundary && role == ChatRole.USER && text.isEmpty() &&
+                last?.role == ChatRole.USER && last.attachments.isNotEmpty()) return true
+            val attachments = if (role == ChatRole.USER || role == ChatRole.ASSISTANT) {
+                messageFiles(content).ifEmpty {
+                    if (role == ChatRole.USER) messageFiles(cb?.optJSONObject("extra")?.opt("sourceContentBlocks"))
+                    else emptyList()
+                }
+            } else emptyList()
+            // Whitespace-only chunks and messages containing just files are both significant.
+            if (text.isNotEmpty() || attachments.isNotEmpty()) {
                 if (!boundary && last?.role == role) {
-                    messages[messages.lastIndex] = last.copy(text = last.text + text)
-                } else messages += ChatMessage(role, text)
+                    messages[messages.lastIndex] = last.copy(
+                        text = last.text + text,
+                        attachments = if (attachments.isEmpty()) last.attachments
+                            else (last.attachments + attachments).distinctBy { it.uri }
+                    )
+                } else messages += ChatMessage(role, text, attachments)
                 boundary = false
             }
             return true
@@ -221,6 +236,29 @@ internal class AcpEvents(private val sessionId: String, private val conversation
             return true
         }
         return false
+    }
+
+    private fun messageFiles(node: Any?): List<Artifact> = when (node) {
+        is JSONArray -> (0 until node.length()).flatMap { messageFiles(node.opt(it)) }.distinctBy { it.uri }
+        is JSONObject -> when (node.optString("type")) {
+            "resource_link", "resource", "image" -> {
+                val source = node.optJSONObject("resource") ?: node
+                val mime = source.optString("mimeType")
+                val uri = source.optString("uri").ifBlank { source.optString("url") }
+                val sandbox = source.optJSONObject("_meta")?.optJSONObject("codebuddy.ai")?.optString("sandboxPath")
+                val path = sandbox?.let(ArtifactKeys::sandboxPath)
+                when {
+                    path != null -> listOf(artifactOf(source, uri.ifBlank { path }).copy(uri = "file://$path"))
+                    uri.isNotBlank() -> listOf(artifactOf(source, uri))
+                    mime.startsWith("image/") && source.optString("data").isNotBlank() ->
+                        listOf(Artifact(source.optString("name").ifBlank { "image." + mime.substringAfter('/') },
+                            "data:$mime;base64," + source.optString("data"), mime))
+                    else -> emptyList()
+                }
+            }
+            else -> messageFiles(node.opt("content"))
+        }
+        else -> emptyList()
     }
 
     private fun collectLinks(node: Any?) {

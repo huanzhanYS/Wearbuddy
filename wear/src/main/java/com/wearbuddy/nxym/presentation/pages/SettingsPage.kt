@@ -1,5 +1,7 @@
 package com.wearbuddy.nxym.presentation.pages
 
+import com.wearbuddy.nxym.presentation.collectAsScreenState
+
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,29 +17,29 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.wear.compose.material3.RadioButton
 import androidx.wear.compose.material3.SwitchButton
-import com.wearbuddy.nxym.data.SessionValidity
-import com.wearbuddy.nxym.data.InstallMode
+import com.wearbuddy.nxym.presentation.theme.AllThemeIds
 import com.wearbuddy.nxym.presentation.theme.colorSchemeOf
+import com.wearbuddy.nxym.presentation.themeLabel
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Vibration
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,18 +63,17 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
-import kotlinx.coroutines.delay
+import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
-import androidx.wear.compose.material3.AlertDialog
-import androidx.wear.compose.material3.AlertDialogDefaults
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import com.wearbuddy.nxym.presentation.ProfileAvatar
 import com.wearbuddy.nxym.presentation.plus
-import androidx.wear.compose.material3.CircularProgressIndicator
+import com.wearbuddy.nxym.presentation.AdaptiveCircularProgressIndicator as CircularProgressIndicator
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.LinearProgressIndicator
@@ -80,6 +82,9 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import com.wearbuddy.nxym.data.CloudSettings
+import com.wearbuddy.nxym.data.InstallMode
+import com.wearbuddy.nxym.data.SessionValidity
+import com.wearbuddy.nxym.presentation.BackEdgeButton
 import com.wearbuddy.nxym.presentation.LocalStrings
 import com.wearbuddy.nxym.presentation.SectionCard
 import com.wearbuddy.nxym.presentation.SettingRow
@@ -89,18 +94,21 @@ import com.wearbuddy.nxym.presentation.maskPhone
 import com.wearbuddy.nxym.presentation.rememberClickHaptic
 import com.wearbuddy.nxym.vm.AppViewModel
 import com.wearbuddy.nxym.vm.UiState
-import androidx.compose.runtime.collectAsState
 
-/** 第 3 页：我的（设置）。登录、资料、版本、积分、偏好设置、关于。 */
+/** 我的（设置）。登录、资料、版本、积分、偏好设置、关于。 */
 @Composable
 fun SettingsPage(
     actions: AppViewModel,
     modifier: Modifier = Modifier,
     onCheckUpdate: () -> Unit = {}
 ) {
-    val state by actions.ui.collectAsState()
-    LaunchedEffect(state.loggedIn) { if (state.loggedIn) actions.loadCheckinIfNeeded() }
-    SettingsContent(state, actions, modifier, onCheckUpdate)
+    val state by actions.ui.collectAsScreenState()
+    key(state.phone) {
+        LaunchedEffect(state.loggedIn) { if (state.loggedIn) actions.loadCheckinIfNeeded() }
+        // Shizuku 可能刚启动/刚被系统停掉，每次进设置页重新探测。
+        LaunchedEffect(Unit) { actions.refreshShizukuState() }
+        SettingsContent(state, actions, modifier, onCheckUpdate)
+    }
 }
 
 @Composable
@@ -108,13 +116,22 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
     val s = LocalStrings.current
     val listState = rememberTransformingLazyColumnState()
     val transformation = rememberTransformationSpec()
+    @Composable
+    fun TransformingLazyColumnItemScope.Preference(
+        label: String, onClick: () -> Unit, icon: androidx.compose.ui.graphics.vector.ImageVector,
+        value: String? = null
+    ) {
+        SettingRow(
+            label = label, onClick = onClick, icon = icon, value = value,
+            modifier = Modifier.transformedHeight(this, transformation),
+            transformation = SurfaceTransformation(transformation)
+        )
+    }
     val haptic = rememberClickHaptic()
     val context = LocalContext.current
     val notifications = remember(context) { TaskNotifications(context) }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var dialog by remember { mutableStateOf<String?>(null) }
-    // Shizuku 可能刚启动/刚被系统停掉，每次进设置页重新探测。
-    LaunchedEffect(Unit) { actions.refreshShizukuState() }
 
     ScreenScaffold(scrollState = listState, modifier = modifier, contentPadding = PaddingValues(0.dp)) { padding ->
         TransformingLazyColumn(
@@ -125,8 +142,8 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
         ) {
             item {
                 ListHeader(
-                    modifier = Modifier.fillMaxWidth(),
-                    transformation = null
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                    transformation = SurfaceTransformation(transformation)
                 ) {
                     Text(s.tabSettings)
                 }
@@ -137,9 +154,7 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                 item {
                     LoginCard(
                         transformation = SurfaceTransformation(transformation),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .transformedHeight(this, transformation),
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
                         onClick = {
                             haptic()
                             actions.openLogin()
@@ -153,62 +168,45 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                         onClick = actions::openAccounts,
                         state = state,
                         transformation = SurfaceTransformation(transformation),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .transformedHeight(this, transformation)
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation)
                     )
                 }
-            item { SettingRow(if (state.language == "zh") "账号管理" else "Accounts", { actions.openAccounts() }, icon = Icons.Rounded.Person,
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
-                ) }
+                item { Preference(if (state.language == "zh") "账号管理" else "Accounts", { actions.openAccounts() }, icon = Icons.Rounded.Person) }
                 // 版本（套餐）框
                 item {
                     PlanCard(
                         onClick = actions::openAccounts,
                         state = state,
                         transformation = SurfaceTransformation(transformation),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .transformedHeight(this, transformation)
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation)
                     )
                 }
-                // 积分框
+                // 积分框：点进去看积分明细
                 item {
                     PointsCard(
                         state = state,
                         onClick = actions::openCredits,
                         transformation = SurfaceTransformation(transformation),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .transformedHeight(this, transformation)
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation)
                     )
                 }
+                item { Preference(s.checkinTitle, { actions.openCheckin() }, icon = Icons.Rounded.EventAvailable,
+                    value = state.checkin?.takeIf { it.active }?.let { info ->
+                        if (info.todayCheckedIn) s.checkinTodayDone else s.checkinTodayTodo
+                    }) }
                 // 每个偏好是独立圆弧行，避免一个大容器包住全部设置。
-                item { SettingRow(s.theme, { dialog = "theme" }, icon = Icons.Rounded.Palette, value = themeName(state.themeColor),
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
-                ) }
-                item { SettingRow(s.language, { dialog = "language" }, icon = Icons.Rounded.Language,
-                    value = if (state.language == CloudSettings.LANG_EN) s.langEn else s.langZh,
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
-                ) }
-                item { SettingRow(s.fontSize, { dialog = "font" }, icon = Icons.Rounded.FontDownload, value = fontName(state.fontScale),
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
-                ) }
+                item { Preference(s.theme, { dialog = "theme" }, icon = Icons.Rounded.Palette, value = themeName(state.themeColor)) }
+                item { Preference(s.language, { dialog = "language" }, icon = Icons.Rounded.Language,
+                    value = if (state.language == CloudSettings.LANG_EN) s.langEn else s.langZh) }
+                item { Preference(s.fontSize, { dialog = "font" }, icon = Icons.Rounded.FontDownload, value = fontName(state.fontScale)) }
                 item {
-                    SettingRow(s.taskCompleteNotifications, {
+                    Preference(s.taskCompleteNotifications, {
                         notifications.createChannel(state.language)
                         if (notifications.shouldRequestPermission()) {
                             notifications.markRequested()
                             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else notifications.openSettings()
-                    }, icon = Icons.Rounded.Notifications,
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
-                )
+                    }, icon = Icons.Rounded.Notifications)
                 }
                 item {
                     SwitchButton(
@@ -230,29 +228,20 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                         label = { Text(s.hapticsSetting) }
                     )
                 }
-                item { SettingRow(s.artifactsTitle, { actions.openArtifacts() }, icon = Icons.Rounded.Folder,
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
-                ) }
-                item { SettingRow(s.sessionsTitle, { actions.openSessions() }, icon = Icons.Rounded.History,
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
-                ) }
-                item { SettingRow(s.agentsTitle, { actions.openAgents() }, icon = Icons.Rounded.SmartToy,
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
-                ) }
-                item { SettingRow(s.checkinTitle, { actions.openCheckin() }, icon = Icons.Rounded.EventAvailable,
-                    value = state.checkin?.takeIf { it.active }?.let { info ->
-                        if (info.todayCheckedIn) s.checkinTodayDone else s.checkinTodayTodo
-                    },
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
-                ) }
-                item { SettingRow(s.storageSetting, { actions.openStorage() }, icon = Icons.Rounded.Storage,
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
-                ) }
+                item {
+                    SwitchButton(
+                        checked = state.historyCacheEnabled,
+                        onCheckedChange = actions::setHistoryCacheEnabled,
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        transformation = SurfaceTransformation(transformation),
+                        icon = { Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        label = { Text(if (state.language == "en") "Conversation cache" else "对话缓存") }
+                    )
+                }
+                item { Preference(s.artifactsTitle, { actions.openArtifacts() }, icon = Icons.Rounded.Folder) }
+                item { Preference(s.sessionsTitle, { actions.openSessions() }, icon = Icons.Rounded.History) }
+                item { Preference(s.agentsTitle, { actions.openAgents() }, icon = Icons.Rounded.SmartToy) }
+                item { Preference(s.storageSetting, { actions.openStorage() }, icon = Icons.Rounded.Storage) }
                 item {
                     Button(
                         onClick = actions::openCloudTools,
@@ -268,79 +257,20 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                         title = s.memoryBank,
                         icon = Icons.Rounded.Memory,
                         transformation = SurfaceTransformation(transformation),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .transformedHeight(this, transformation),
-                        onClick = { dialog = "unsupported" }
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
+                        onClick = { actions.showToast(s.notSupported) }
                     )
                 }
-                item { SettingRow(s.growthPlan, actions::openGrowthPlan, icon = Icons.Rounded.School,
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
-                ) }
+                item { Preference(s.growthPlan, actions::openGrowthPlan, icon = Icons.Rounded.School) }
 
             }
-            // 实验性功能：默认关闭，出问题随时能关回来。
-            // 液态玻璃是全局的（卡片 / 按钮 / 弹窗容器色 + 背景），所以放在主题设置同一页。
-            item {
-                ListHeader(modifier = Modifier.fillMaxWidth(), transformation = null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(s.experimentalTitle)
-                        Spacer(Modifier.size(6.dp))
-                        Box(
-                            Modifier
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.20f))
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                s.experimentalBadge,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.tertiary,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-            item {
-                SwitchButton(
-                    checked = state.glassEnabled,
-                    onCheckedChange = { enabled ->
-                        haptic()
-                        actions.setGlassEnabled(enabled)
-                    },
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation),
-                    icon = {
-                        Icon(
-                            Icons.Rounded.Gradient,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    label = { Text(s.glassMode) }
-                )
-            }
-            item {
-                Text(
-                    s.glassHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)
-                )
-            }
-
-            item { SettingRow(if (state.language == "zh") "检测更新" else "Check for updates", onCheckUpdate, icon = Icons.Rounded.SystemUpdate,
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
-                ) }
-            item { SettingRow(s.installMethod, { dialog = "install" }, icon = Icons.Rounded.InstallMobile,
-                    value = installModeName(state.installMode),
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
-                ) }
+            item { Preference(if (state.language == "zh") "HarmonyOS 适配" else "HarmonyOS adaptation",
+                actions::openHarmony, icon = Icons.Rounded.Memory,
+                value = if (state.harmony.enabled) { if (state.language == "zh") "已开启" else "On" }
+                    else { if (state.language == "zh") "未开启" else "Off" }) }
+            item { Preference(s.installMethod, { dialog = "install" }, icon = Icons.Rounded.InstallMobile,
+                value = installModeName(state.installMode)) }
+            item { Preference(if (state.language == "zh") "检测更新" else "Check for updates", onCheckUpdate, icon = Icons.Rounded.SystemUpdate) }
             // 留出间隔，文字在圆弧按钮内上下居中；未登录也可查看关于。
             item {
                 FilledTonalButton(
@@ -361,19 +291,15 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
                             haptic()
                             actions.logout()
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .transformedHeight(this, transformation),
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
                         transformation = SurfaceTransformation(transformation)
                     ) {
                         Icon(
-                            Icons.Rounded.Logout,
-                            contentDescription = null,
-                            modifier = Modifier.size(ButtonDefaultsIconSize),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            Icons.AutoMirrored.Rounded.Logout, contentDescription = null,
+                            modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error
                         )
                         Spacer(Modifier.size(6.dp))
-                        Text(s.logout, maxLines = 1)
+                        Text(s.logout, color = MaterialTheme.colorScheme.error, maxLines = 1)
                     }
                 }
             }
@@ -384,12 +310,7 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
     when (dialog) {
         "theme" -> OptionDialog(
             title = s.theme,
-            options = listOf(
-                s.themeBlue to CloudSettings.THEME_BLUE,
-                s.themeGreen to CloudSettings.THEME_GREEN,
-                s.themePurple to CloudSettings.THEME_PURPLE,
-                s.themeAmber to CloudSettings.THEME_AMBER
-            ),
+            options = AllThemeIds.map { s.themeLabel(it) to it },
             current = state.themeColor,
             showColors = true,
             onPick = {
@@ -425,15 +346,6 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
             onDismiss = { dialog = null }
         )
 
-        "unsupported" -> AlertDialog(
-            visible = true,
-            onDismissRequest = { dialog = null },
-            confirmButton = {
-                AlertDialogDefaults.ConfirmButton(onClick = { dialog = null })
-            },
-            title = { Text(s.notSupported) }
-        )
-
         "install" -> InstallModeDialog(
             current = state.installMode,
             shizukuState = state.shizukuState,
@@ -455,7 +367,264 @@ internal fun SettingsContent(state: UiState, actions: AppViewModel, modifier: Mo
     }
 }
 
-private val ButtonDefaultsIconSize = 20.dp
+
+@Composable
+private fun themeName(color: String): String = LocalStrings.current.themeLabel(color)
+
+@Composable
+private fun fontName(scale: String): String {
+    val s = LocalStrings.current
+    return when (scale) {
+        CloudSettings.FONT_SMALL -> s.fontSmall
+        CloudSettings.FONT_LARGE -> s.fontLarge
+        else -> s.fontStandard
+    }
+}
+
+/** 未登录时的引导卡片。 */
+@Composable
+private fun LoginCard(
+    transformation: SurfaceTransformation?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val s = LocalStrings.current
+    Card(
+        onClick = onClick,
+        modifier = modifier,
+        transformation = transformation,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+    ) {
+        Text(s.loginTitle, style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(2.dp))
+        Text(
+            s.loginSubtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            s.loginNow,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+/** 资料卡：可选圆形头像 + 昵称 + 手机号。 */
+@Composable
+private fun ProfileCard(
+    onClick: () -> Unit,
+    state: UiState,
+    transformation: SurfaceTransformation?,
+    modifier: Modifier = Modifier
+) {
+    val s = LocalStrings.current
+    val initial = state.nickname.take(1).ifBlank { state.phone.takeLast(1).ifBlank { "W" } }
+    val remaining = rememberLoginRemaining(state.loginExpiresAt)
+    val expiring = state.loginExpiresAt > 0L &&
+        (SessionValidity.isExpired(state.loginExpiresAt) || SessionValidity.isExpiring(state.loginExpiresAt))
+    val validity = SessionValidity.format(remaining, state.language == CloudSettings.LANG_ZH)
+    Card(
+        onClick = onClick,
+        modifier = modifier,
+        transformation = transformation,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            ProfileAvatar(account = state.phone, initial = initial, remoteUrl = state.avatarUrl)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    state.nickname.ifBlank { "WorkBuddy 用户" },
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    maskPhone(state.phone),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                if (state.loginExpiresAt > 0L) {
+                    Text(
+                        s.loginRemaining.replace("%s", validity),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (expiring) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.primary,
+                        maxLines = 1
+                    )
+                }
+            }
+            Icon(
+                Icons.Rounded.Person,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/** 版本（套餐）框：当前套餐 + 到期时间 + 今日请求。 */
+@Composable
+private fun PlanCard(
+    onClick: () -> Unit,
+    state: UiState,
+    transformation: SurfaceTransformation?,
+    modifier: Modifier = Modifier
+) {
+    val s = LocalStrings.current
+    val pack = state.usage?.packs?.firstOrNull()
+    SectionCard(title = s.planTitle, modifier = modifier, transformation = transformation, onClick = onClick) {
+        if (state.usageLoading && state.usage == null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.size(8.dp))
+                Text(s.loading, style = MaterialTheme.typography.labelSmall)
+            }
+        } else {
+            Text(
+                pack?.name ?: s.planUnknown,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            pack?.expireAt?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            state.usage?.todayRequests?.let { count ->
+                Text(
+                    "${s.todayRequests}: $count",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+/** 积分框：剩余 / 总量 + 进度条。 */
+@Composable
+private fun PointsCard(
+    state: UiState,
+    transformation: SurfaceTransformation?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit = {}
+) {
+    val s = LocalStrings.current
+    val usage = state.usage
+    SectionCard(title = s.pointsTitle, modifier = modifier, transformation = transformation, shape = RoundedCornerShape(16.dp), onClick = onClick) {
+        when {
+            usage != null -> {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        formatPoints(usage.left),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.size(4.dp))
+                    Text(
+                        "/ ${formatPoints(usage.total)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { if (usage.total > 0) (usage.left / usage.total).toFloat() else 0f },
+                    modifier = Modifier.fillMaxWidth(),
+                    strokeWidth = 8.dp
+                )
+            }
+
+            state.usageLoading -> Text(s.loading, style = MaterialTheme.typography.labelSmall)
+            else -> Text(
+                s.signInToView,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/** 记忆库占位入口。 */
+@Composable
+private fun PlaceholderCard(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    transformation: SurfaceTransformation?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val s = LocalStrings.current
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = modifier,
+        transformation = transformation
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    s.notSupported,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+/** 选项对话框（主题 / 语言 / 字体大小）。 */
+@Composable
+private fun OptionDialog(
+    title: String,
+    options: List<Pair<String, String>>,
+    current: String,
+    showColors: Boolean = false,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        visible = true,
+        onDismissRequest = onDismiss,
+        title = { Text(title, textAlign = TextAlign.Center) },
+        edgeButton = { BackEdgeButton(onDismiss) },
+        content = {
+            items(options, key = { it.second }) { (label, value) ->
+                RadioButton(
+                    selected = value == current,
+                    onSelect = { onPick(value) },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = if (showColors) {
+                        { Box(Modifier.size(22.dp).clip(CircleShape).background(colorSchemeOf(value).primary)) }
+                    } else null,
+                    label = { Text(label, maxLines = 2) }
+                )
+            }
+        }
+    )
+}
+
 
 @Composable
 private fun installModeName(mode: String): String {
@@ -615,275 +784,6 @@ private fun InstallModeDialog(
     )
 }
 
-@Composable
-private fun themeName(color: String): String {
-    val s = LocalStrings.current
-    return when (color) {
-        CloudSettings.THEME_GREEN -> s.themeGreen
-        CloudSettings.THEME_PURPLE -> s.themePurple
-        CloudSettings.THEME_AMBER -> s.themeAmber
-        else -> s.themeBlue
-    }
-}
-
-@Composable
-private fun fontName(scale: String): String {
-    val s = LocalStrings.current
-    return when (scale) {
-        CloudSettings.FONT_SMALL -> s.fontSmall
-        CloudSettings.FONT_LARGE -> s.fontLarge
-        else -> s.fontStandard
-    }
-}
-
-/** 未登录时的引导卡片。 */
-@Composable
-private fun LoginCard(
-    transformation: SurfaceTransformation?,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val s = LocalStrings.current
-    Card(
-        onClick = onClick,
-        modifier = modifier,
-        transformation = transformation,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-    ) {
-        Text(s.loginTitle, style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(2.dp))
-        Text(
-            s.loginSubtitle,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            s.loginNow,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
-/** 资料卡：可选圆形头像 + 昵称 + 手机号。 */
-@Composable
-private fun ProfileCard(
-    onClick: () -> Unit,
-    state: UiState,
-    transformation: SurfaceTransformation?,
-    modifier: Modifier = Modifier
-) {
-    val s = LocalStrings.current
-    val remaining = rememberLoginRemaining(state.loginExpiresAt)
-    val expiring = state.loginExpiresAt > 0L &&
-        (SessionValidity.isExpired(state.loginExpiresAt) || SessionValidity.isExpiring(state.loginExpiresAt))
-    val validity = SessionValidity.format(remaining, state.language == CloudSettings.LANG_ZH)
-    val initial = state.nickname.take(1).ifBlank { state.phone.takeLast(1).ifBlank { "W" } }
-    Card(
-        onClick = onClick,
-        modifier = modifier,
-        transformation = transformation,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            ProfileAvatar(account = state.phone, initial = initial, remoteUrl = state.avatarUrl)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    state.nickname.ifBlank { "WorkBuddy 用户" },
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    maskPhone(state.phone),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-                if (state.loginExpiresAt > 0L) {
-                    Text(
-                        s.loginRemaining.replace("%s", validity),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (expiring) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.primary,
-                        maxLines = 1
-                    )
-                }
-            }
-            Icon(
-                Icons.Rounded.Person,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-/** 版本（套餐）框：当前套餐 + 到期时间 + 今日请求。 */
-@Composable
-private fun PlanCard(
-    onClick: () -> Unit,
-    state: UiState,
-    transformation: SurfaceTransformation?,
-    modifier: Modifier = Modifier
-) {
-    val s = LocalStrings.current
-    val pack = state.usage?.packs?.firstOrNull()
-    SectionCard(title = s.planTitle, modifier = modifier, transformation = transformation, onClick = onClick) {
-        if (state.usageLoading && state.usage == null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.size(8.dp))
-                Text(s.loading, style = MaterialTheme.typography.labelSmall)
-            }
-        } else {
-            Text(
-                pack?.name ?: s.planUnknown,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            pack?.expireAt?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            state.usage?.todayRequests?.let { count ->
-                Text(
-                    "${s.todayRequests}: $count",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-/** 积分框：剩余 / 总量 + 进度条。 */
-@Composable
-private fun PointsCard(
-    state: UiState,
-    onClick: () -> Unit,
-    transformation: SurfaceTransformation?,
-    modifier: Modifier = Modifier
-) {
-    val s = LocalStrings.current
-    val usage = state.usage
-    SectionCard(
-        title = s.pointsTitle,
-        modifier = modifier,
-        transformation = transformation,
-        shape = RoundedCornerShape(16.dp),
-        onClick = onClick
-    ) {
-        when {
-            usage != null -> {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        formatPoints(usage.left),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.size(4.dp))
-                    Text(
-                        "/ ${formatPoints(usage.total)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(
-                    progress = { if (usage.total > 0) (usage.left / usage.total).toFloat() else 0f },
-                    modifier = Modifier.fillMaxWidth(),
-                    strokeWidth = 8.dp
-                )
-            }
-
-            state.usageLoading -> Text(s.loading, style = MaterialTheme.typography.labelSmall)
-            else -> Text(
-                s.signInToView,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-/** 记忆库占位入口。 */
-@Composable
-private fun PlaceholderCard(
-    title: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    transformation: SurfaceTransformation?,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val s = LocalStrings.current
-    FilledTonalButton(
-        onClick = onClick,
-        modifier = modifier,
-        transformation = transformation
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    s.notSupported,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-/** 选项对话框（主题 / 语言 / 字体大小）。 */
-@Composable
-private fun OptionDialog(
-    title: String,
-    options: List<Pair<String, String>>,
-    current: String,
-    showColors: Boolean = false,
-    onPick: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        visible = true,
-        onDismissRequest = onDismiss,
-        title = { Text(title, textAlign = TextAlign.Center) },
-        content = {
-            items(options, key = { it.second }) { (label, value) ->
-                RadioButton(
-                    selected = value == current,
-                    onSelect = { onPick(value) },
-                    modifier = Modifier.fillMaxWidth(),
-                    icon = if (showColors) {
-                        { Box(Modifier.size(22.dp).clip(CircleShape).background(colorSchemeOf(value).primary)) }
-                    } else null,
-                    label = { Text(label, maxLines = 2) }
-                )
-            }
-        }
-    )
-}
 
 /** 每 30 秒刷新一次的登录剩余时间；只在已登录时启动。 */
 @Composable

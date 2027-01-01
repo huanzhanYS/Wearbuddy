@@ -25,7 +25,7 @@ import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.CircularProgressIndicator
+import com.wearbuddy.nxym.presentation.AdaptiveCircularProgressIndicator as CircularProgressIndicator
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
@@ -35,7 +35,9 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.wearbuddy.nxym.data.RemoteModel
+import com.wearbuddy.nxym.presentation.BackEdgeButton
 import com.wearbuddy.nxym.presentation.LocalStrings
+import com.wearbuddy.nxym.presentation.plus
 import com.wearbuddy.nxym.presentation.rememberClickHaptic
 import com.wearbuddy.nxym.vm.AppViewModel
 import kotlinx.coroutines.flow.map
@@ -54,7 +56,7 @@ fun ModelPickerScreen(
     val state by pickerState.collectAsState(initial = actions.ui.value.let {
         ModelPickerState(it.models, it.selectedModel, it.modelsLoading, it.modelsError)
     })
-    ModelPickerContent(state, actions::chooseModel, modifier)
+    ModelPickerContent(state, actions::chooseModel, modifier, onBack = actions::closeOverlay)
 }
 
 internal data class ModelPickerState(
@@ -68,23 +70,29 @@ internal data class ModelPickerState(
 internal fun ModelPickerContent(
     state: ModelPickerState,
     onChoose: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onBack: () -> Unit = {}
 ) {
     val s = LocalStrings.current
     val listState = rememberTransformingLazyColumnState()
     val transformation = rememberTransformationSpec()
     val haptic = rememberClickHaptic()
 
-    ScreenScaffold(scrollState = listState, modifier = modifier, contentPadding = PaddingValues(0.dp)) {
+    ScreenScaffold(
+        scrollState = listState,
+        modifier = modifier,
+        contentPadding = PaddingValues(0.dp),
+        edgeButton = { BackEdgeButton(onBack) }
+    ) { padding ->
         TransformingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(
+            contentPadding = padding + PaddingValues(
                 start = 12.dp,
                 end = 12.dp,
                 top = 26.dp,
-                bottom = 40.dp
+                bottom = 8.dp
             )
         ) {
             item(key = "header", contentType = "header") {
@@ -137,7 +145,7 @@ internal fun ModelPickerContent(
                         .transformedHeight(this, transformation),
                     transformation = SurfaceTransformation(transformation),
                     colors = if (selected) {
-                        ButtonDefaults.filledVariantButtonColors()
+                        ButtonDefaults.buttonColors()
                     } else {
                         ButtonDefaults.filledTonalButtonColors()
                     }

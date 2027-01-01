@@ -32,6 +32,8 @@ interface LocalizedStrings {
     val statusFailed: String
     val statusStopped: String
     val send: String
+    val creatingChat: String
+    val sendingMessage: String
     val stop: String
     val retry: String
     val modelPickerTitle: String
@@ -52,6 +54,8 @@ interface LocalizedStrings {
     val askRejectOnce: String
     val askRejectAlways: String
     val thoughtLabel: String
+    val expandMessage: String
+    val collapseMessage: String
     val expandThought: String
     val collapseThought: String
     // 云端产物 / 工作区
@@ -67,12 +71,8 @@ interface LocalizedStrings {
     val messageLabel: String
     val messageHint: String
     val chooseFile: String
-    val voiceInput: String
     val imageLabel: String
     val paste: String
-    val newline: String
-    val listenFailed: String
-    val micUnavailable: String
     // 项目页
     val addProjectTitle: String
     val addProjectButton: String
@@ -92,11 +92,14 @@ interface LocalizedStrings {
     val getCode: String
     val submitLogin: String
     val qrLogin: String
-    /** 登录页顶部两种方式的分段标签。 */
+    /** 登录页切换登录方式的标签。 */
     val loginByCode: String
     val loginByQr: String
+    val qrLoginHint: String
     /** 扫码页重新生成二维码 / 重新启动中转页。 */
     val qrAgain: String
+    /** 登录时效倒计时文案，`%s` 处填剩余时间。 */
+    val loginRemaining: String
     val logout: String
     val planTitle: String
     val planUnknown: String
@@ -109,11 +112,7 @@ interface LocalizedStrings {
     val fontSize: String
     val ttsSetting: String
     val hapticsSetting: String
-    /** 实验性功能分组标题与其中的开关。 */
-    val experimentalTitle: String
-    val glassMode: String
-    val glassHint: String
-    val experimentalBadge: String
+    val storageSetting: String
     // 应用内安装
     val installMethod: String
     val installAuto: String
@@ -138,7 +137,6 @@ interface LocalizedStrings {
     val unknownSourcesOn: String
     val unknownSourcesOff: String
     val unknownSourcesOpen: String
-    val storageSetting: String
     // 会话管理 / Agent / 签到
     val sessionsTitle: String
     val sessionsEmpty: String
@@ -162,6 +160,44 @@ interface LocalizedStrings {
     val themeGreen: String
     val themePurple: String
     val themeAmber: String
+    val themeRose: String
+    val themeCoral: String
+    val themeCyan: String
+    val themeOrange: String
+    val themeMint: String
+    val themeIndigo: String
+    // 引导与协议
+    val welcomeTitle: String
+    val welcomeSubtitle: String
+    val nextStep: String
+    val agreeAndContinue: String
+    val agreementsHeader: String
+    val userAgreementTitle: String
+    val privacyPolicyTitle: String
+    val legalNoticeTitle: String
+    val unofficialDisclaimer: String
+    val userAgreementBody: String
+    val privacyPolicyBody: String
+    val legalNoticeBody: String
+    // 新版登录与输入子页
+    val accountLabel: String
+    val phoneInputHint: String
+    val codeLabel: String
+    val invalidPhone: String
+    val missingCode: String
+    val requestCodeFirst: String
+    val codeInputHint: String
+    val sendCode: String
+    val confirm: String
+    val enterPhoneTitle: String
+    val enterCodeTitle: String
+    // 会话长按操作
+    val pinSession: String
+    val unpinSession: String
+    val renameSessionLabel: String
+    val shareSession: String
+    val shareCopied: String
+    val aboutHeader: String
     val langZh: String
     val langEn: String
     val fontSmall: String
@@ -200,11 +236,6 @@ interface LocalizedStrings {
     val storageTitle: String
     val storageCache: String
     val storageData: String
-    val storageChats: String
-    val clearChats: String
-    val loginValidity: String
-    val loginRemaining: String
-    val loginExpiring: String
     val clearCache: String
     val cacheCleared: String
     // 通用
@@ -241,6 +272,8 @@ private object ZhStrings : LocalizedStrings {
     override val statusFailed = "失败"
     override val statusStopped = "已中断"
     override val send = "发送"
+    override val creatingChat = "正在创建对话…"
+    override val sendingMessage = "正在发送消息…"
     override val stop = "停止"
     override val retry = "重试"
     override val modelPickerTitle = "选择模型"
@@ -261,6 +294,8 @@ private object ZhStrings : LocalizedStrings {
     override val askRejectOnce = "拒绝一次"
     override val askRejectAlways = "总是拒绝"
     override val thoughtLabel = "思考过程"
+    override val expandMessage = "展开消息"
+    override val collapseMessage = "收起消息"
     override val expandThought = "展开思考过程"
     override val collapseThought = "收起思考过程"
     override val cloudArtifacts = "云端产物"
@@ -274,12 +309,8 @@ private object ZhStrings : LocalizedStrings {
     override val messageLabel = "消息"
     override val messageHint = "输入消息"
     override val chooseFile = "选择文件"
-    override val voiceInput = "语音输入"
     override val imageLabel = "图片"
     override val paste = "粘贴"
-    override val newline = "换行"
-    override val listenFailed = "没听清，请重试"
-    override val micUnavailable = "语音输入不可用"
     override val addProjectTitle = "新建项目"
     override val addProjectButton = "添加项目"
     override val projectName = "项目名称"
@@ -298,8 +329,10 @@ private object ZhStrings : LocalizedStrings {
     override val submitLogin = "登录"
     override val qrLogin = "扫码登录"
     override val loginByCode = "验证码"
-    override val loginByQr = "扫码"
+    override val loginByQr = "扫码登录"
+    override val qrLoginHint = "手机与手表连同一 WiFi，扫码后在手机上输入"
     override val qrAgain = "重新生成"
+    override val loginRemaining = "剩余 %s"
     override val logout = "退出登录"
     override val planTitle = "版本"
     override val planUnknown = "体验版"
@@ -312,10 +345,7 @@ private object ZhStrings : LocalizedStrings {
     override val fontSize = "字体大小"
     override val ttsSetting = "朗读设置"
     override val hapticsSetting = "触感反馈"
-    override val experimentalTitle = "实验性功能"
-    override val glassMode = "全局液态玻璃"
-    override val glassHint = "卡片、按钮和弹窗变成半透明磨砂玻璃，背景是做过模糊的主题色光斑，文字更清楚。实验性功能，可能影响流畅度与耗电，可随时关闭。"
-    override val experimentalBadge = "实验"
+    override val storageSetting = "存储空间"
     override val installMethod = "安装方式"
     override val installAuto = "自动（优先 Shizuku）"
     override val installSilent = "Shizuku 静默安装"
@@ -338,7 +368,6 @@ private object ZhStrings : LocalizedStrings {
     override val unknownSourcesOn = "已允许"
     override val unknownSourcesOff = "未允许"
     override val unknownSourcesOpen = "去开启"
-    override val storageSetting = "存储空间"
     override val sessionsTitle = "会话管理"
     override val sessionsEmpty = "还没有云端会话"
     override val sessionsHint = "点选会话后可归档或删除"
@@ -357,10 +386,54 @@ private object ZhStrings : LocalizedStrings {
     override val checkinClaim = "立即签到"
     override val checkinInactive = "当前没有签到活动"
     override val days = "天"
-    override val themeBlue = "标准蓝"
+    override val themeBlue = "蓝色"
     override val themeGreen = "青绿"
-    override val themePurple = "紫"
-    override val themeAmber = "琥珀"
+    override val themePurple = "暮光紫"
+    override val themeAmber = "琥珀金"
+    override val themeRose = "樱花粉"
+    override val themeCoral = "珊瑚红"
+    override val themeCyan = "冰川青"
+    override val themeOrange = "活力橙"
+    override val themeMint = "薄荷绿"
+    override val themeIndigo = "星夜靛"
+    override val welcomeTitle = "欢迎使用"
+    override val welcomeSubtitle = "腕上独立的第三方云端助手\n下滑并点击底部下一步开始使用"
+    override val nextStep = "下一步"
+    override val agreeAndContinue = "同意并继续"
+    override val agreementsHeader = "用户协议"
+    override val userAgreementTitle = "用户协议"
+    override val privacyPolicyTitle = "隐私协议"
+    override val legalNoticeTitle = "法律协议"
+    override val unofficialDisclaimer = "免责声明：本软件为第三方个人独立开发的非官方客户端，与官方正式版没有任何关系。"
+    override val userAgreementBody =
+        "1. 性质声明：Wearbuddy 是由个人开发者独立编写的第三方非官方客户端，与官方正式版没有任何关系、从属或官方背书。\n\n" +
+            "2. 使用规范：使用本应用连接云端服务时，请遵守相关平台的服务规则及所在地法律法规，不得用于违法违规用途。\n\n" +
+            "3. 服务按现状提供：开源软件按「现状」免费提供，不对云端接口变更或网络波动导致的中断承担担保责任。"
+    override val privacyPolicyBody =
+        "1. 本地存储：您的登录 Cookie、会话偏好、置顶状态与缓存文件仅保存在您手表的本地应用私有存储空间中。\n\n" +
+            "2. 无第三方收集：Wearbuddy 不设立任何开发者私服，不会收集、上传或共享您的手机号、登录凭证或对话内容。\n\n" +
+            "3. 数据清理：您可随时在「我的」页面退出登录或清除缓存以移除本机保存的数据。"
+    override val legalNoticeBody =
+        "1. 非官方声明：本应用与 WorkBuddy 官方正式版没有任何关系。文中提及的服务名称仅用于说明兼容性。\n\n" +
+            "2. 开源许可：本项目源代码基于 MIT 开源许可证发布，您可在遵守许可证条款的前提下自由审阅与使用。\n\n" +
+            "3. 责任限制：因使用或无法使用本软件所产生的任何直接或间接风险由用户自行承担。"
+    override val accountLabel = "账号"
+    override val phoneInputHint = "点击输入手机号"
+    override val codeLabel = "验证码"
+    override val invalidPhone = "请输入 11 位手机号"
+    override val missingCode = "请先输入验证码"
+    override val requestCodeFirst = "请先获取验证码"
+    override val codeInputHint = "点击输入验证码"
+    override val sendCode = "发送验证码"
+    override val confirm = "确认"
+    override val enterPhoneTitle = "输入手机号"
+    override val enterCodeTitle = "输入验证码"
+    override val pinSession = "置顶会话"
+    override val unpinSession = "取消置顶"
+    override val renameSessionLabel = "重命名"
+    override val shareSession = "分享会话"
+    override val shareCopied = "分享内容已复制"
+    override val aboutHeader = "关于软件"
     override val langZh = "中文"
     override val langEn = "English"
     override val fontSmall = "小"
@@ -385,8 +458,8 @@ private object ZhStrings : LocalizedStrings {
     override val aboutApp = "关于 Wearbuddy"
     override val appIntroTitle = "应用介绍"
     override val appIntro =
-        "Wearbuddy 是一个可独立运行在 Wear OS 手表上的 WorkBuddy 客户端。登录后，你可以在手表上发起云端任务、切换模型、查看进度并继续对话。\n\n" +
-            "你也可以浏览工作区、预览或下载任务生成的文件，把常用指令保存为项目，下次一键运行。"
+        "Wearbuddy 是一个可独立运行在 Wear OS 手表上的第三方客户端。登录后，你可以在手表上发起云端会话、切换模型、查看进度并继续对话。\n\n" +
+            "你也可以浏览工作区、预览或下载会话生成的文件。本软件与官方正式版没有任何关系。"
     override val appLicense = "本项目采用 MIT 开源许可证。"
     override val sourceRepository = "项目地址"
     override val developerList = "开发人员名单"
@@ -398,11 +471,6 @@ private object ZhStrings : LocalizedStrings {
     override val storageTitle = "存储空间"
     override val storageCache = "缓存"
     override val storageData = "数据"
-    override val storageChats = "对话记录"
-    override val clearChats = "清除对话记录"
-    override val loginValidity = "登录有效期"
-    override val loginRemaining = "剩余 %s"
-    override val loginExpiring = "登录即将到期，建议重新登录"
     override val clearCache = "清除缓存"
     override val cacheCleared = "缓存已清除"
     override val back = "返回"
@@ -438,6 +506,8 @@ private object EnStrings : LocalizedStrings {
     override val statusFailed = "Failed"
     override val statusStopped = "Stopped"
     override val send = "Send"
+    override val creatingChat = "Creating chat…"
+    override val sendingMessage = "Sending message…"
     override val stop = "Stop"
     override val retry = "Retry"
     override val modelPickerTitle = "Choose model"
@@ -458,6 +528,8 @@ private object EnStrings : LocalizedStrings {
     override val askRejectOnce = "Reject once"
     override val askRejectAlways = "Always reject"
     override val thoughtLabel = "Thoughts"
+    override val expandMessage = "Expand message"
+    override val collapseMessage = "Collapse message"
     override val expandThought = "Expand thoughts"
     override val collapseThought = "Collapse thoughts"
     override val cloudArtifacts = "Cloud files"
@@ -471,12 +543,8 @@ private object EnStrings : LocalizedStrings {
     override val messageLabel = "Message"
     override val messageHint = "Enter message"
     override val chooseFile = "Choose file"
-    override val voiceInput = "Voice input"
     override val imageLabel = "Image"
     override val paste = "Paste"
-    override val newline = "New line"
-    override val listenFailed = "Didn't catch that, try again"
-    override val micUnavailable = "Voice input unavailable"
     override val addProjectTitle = "New project"
     override val addProjectButton = "Add project"
     override val projectName = "Project name"
@@ -495,8 +563,10 @@ private object EnStrings : LocalizedStrings {
     override val submitLogin = "Sign in"
     override val qrLogin = "Scan to sign in"
     override val loginByCode = "Code"
-    override val loginByQr = "QR"
+    override val loginByQr = "Scan"
+    override val qrLoginHint = "Same Wi-Fi as the phone; scan, then type on the phone"
     override val qrAgain = "Refresh"
+    override val loginRemaining = "%s left"
     override val logout = "Sign out"
     override val planTitle = "Plan"
     override val planUnknown = "Trial"
@@ -509,10 +579,7 @@ private object EnStrings : LocalizedStrings {
     override val fontSize = "Font size"
     override val ttsSetting = "Speak results"
     override val hapticsSetting = "Haptics"
-    override val experimentalTitle = "Experimental"
-    override val glassMode = "Liquid glass"
-    override val glassHint = "Cards, buttons and dialogs turn into frosted glass over a blurred colour wash, so text stays readable. Experimental: may affect smoothness and battery. Turn it off anytime."
-    override val experimentalBadge = "Beta"
+    override val storageSetting = "Storage"
     override val installMethod = "Install method"
     override val installAuto = "Auto (Shizuku first)"
     override val installSilent = "Shizuku silent"
@@ -535,7 +602,6 @@ private object EnStrings : LocalizedStrings {
     override val unknownSourcesOn = "Allowed"
     override val unknownSourcesOff = "Blocked"
     override val unknownSourcesOpen = "Allow"
-    override val storageSetting = "Storage"
     override val sessionsTitle = "Sessions"
     override val sessionsEmpty = "No cloud sessions yet"
     override val sessionsHint = "Tap a session to archive or delete"
@@ -558,6 +624,50 @@ private object EnStrings : LocalizedStrings {
     override val themeGreen = "Green"
     override val themePurple = "Purple"
     override val themeAmber = "Amber"
+    override val themeRose = "Rose"
+    override val themeCoral = "Coral"
+    override val themeCyan = "Cyan"
+    override val themeOrange = "Orange"
+    override val themeMint = "Mint"
+    override val themeIndigo = "Indigo"
+    override val welcomeTitle = "Welcome"
+    override val welcomeSubtitle = "Independent third-party watch client.\nScroll down and tap Next to begin."
+    override val nextStep = "Next"
+    override val agreeAndContinue = "Agree & Continue"
+    override val agreementsHeader = "Agreements"
+    override val userAgreementTitle = "Terms of Use"
+    override val privacyPolicyTitle = "Privacy Policy"
+    override val legalNoticeTitle = "Legal Notice"
+    override val unofficialDisclaimer = "Disclaimer: This software is an unofficial third-party client and has no affiliation whatsoever with the official release."
+    override val userAgreementBody =
+        "1. Unofficial Client: Wearbuddy is an independent third-party open-source client and has no affiliation, endorsement, or relationship with the official release.\n\n" +
+            "2. Acceptable Use: Please comply with applicable laws and platform rules when using cloud features.\n\n" +
+            "3. As-Is Software: Provided free of charge under the MIT license without warranty of uninterrupted cloud compatibility."
+    override val privacyPolicyBody =
+        "1. Local Storage Only: Session cookies, preferences, and cached files are stored exclusively on your watch.\n\n" +
+            "2. Zero Telemetry: Wearbuddy operates no developer servers and never collects or transmits your account credentials or chats to third parties.\n\n" +
+            "3. Data Removal: Sign out or clear cache anytime in Me -> Storage."
+    override val legalNoticeBody =
+        "1. Non-Affiliation: This app has no relationship whatsoever with the official release. Product names are referenced solely to describe compatibility.\n\n" +
+            "2. Open Source: Released under the MIT License.\n\n" +
+            "3. Liability: Use of this unofficial software is at your own discretion and risk."
+    override val accountLabel = "Account"
+    override val phoneInputHint = "Tap to enter phone"
+    override val codeLabel = "Code"
+    override val invalidPhone = "Enter an 11-digit number"
+    override val missingCode = "Enter the SMS code"
+    override val requestCodeFirst = "Request a code first"
+    override val codeInputHint = "Tap to enter code"
+    override val sendCode = "Send code"
+    override val confirm = "Confirm"
+    override val enterPhoneTitle = "Phone number"
+    override val enterCodeTitle = "Verification code"
+    override val pinSession = "Pin chat"
+    override val unpinSession = "Unpin chat"
+    override val renameSessionLabel = "Rename"
+    override val shareSession = "Share chat"
+    override val shareCopied = "Share link copied"
+    override val aboutHeader = "About"
     override val langZh = "中文"
     override val langEn = "English"
     override val fontSmall = "Small"
@@ -582,8 +692,8 @@ private object EnStrings : LocalizedStrings {
     override val aboutApp = "About Wearbuddy"
     override val appIntroTitle = "Introduction"
     override val appIntro =
-        "Wearbuddy is a standalone WorkBuddy client for Wear OS. Sign in to start cloud tasks, switch models, follow progress, and keep the conversation going from your watch.\n\n" +
-            "Browse the workspace, preview or download task files, and save frequent prompts as projects you can run with one tap."
+        "Wearbuddy is an independent third-party Wear OS client. Sign in to start cloud chats, switch models, follow progress, and keep the conversation going from your watch.\n\n" +
+            "Browse the workspace and preview or download generated files. This app has no affiliation with the official release."
     override val appLicense = "This project is released under the MIT License."
     override val sourceRepository = "Source repository"
     override val developerList = "Developers"
@@ -595,11 +705,6 @@ private object EnStrings : LocalizedStrings {
     override val storageTitle = "Storage"
     override val storageCache = "Cache"
     override val storageData = "Data"
-    override val storageChats = "Chat history"
-    override val clearChats = "Clear chat history"
-    override val loginValidity = "Session validity"
-    override val loginRemaining = "%s left"
-    override val loginExpiring = "Session expiring soon, sign in again"
     override val clearCache = "Clear cache"
     override val cacheCleared = "Cache cleared"
     override val back = "Back"
@@ -612,3 +717,16 @@ val LocalStrings = staticCompositionLocalOf<LocalizedStrings> { ZhStrings }
 
 fun stringsOf(language: String): LocalizedStrings =
     if (language == "en") EnStrings else ZhStrings
+
+fun LocalizedStrings.themeLabel(themeId: String): String = when (themeId) {
+    com.wearbuddy.nxym.data.CloudSettings.THEME_GREEN -> themeGreen
+    com.wearbuddy.nxym.data.CloudSettings.THEME_PURPLE -> themePurple
+    com.wearbuddy.nxym.data.CloudSettings.THEME_AMBER -> themeAmber
+    com.wearbuddy.nxym.data.CloudSettings.THEME_ROSE -> themeRose
+    com.wearbuddy.nxym.data.CloudSettings.THEME_CORAL -> themeCoral
+    com.wearbuddy.nxym.data.CloudSettings.THEME_CYAN -> themeCyan
+    com.wearbuddy.nxym.data.CloudSettings.THEME_ORANGE -> themeOrange
+    com.wearbuddy.nxym.data.CloudSettings.THEME_MINT -> themeMint
+    com.wearbuddy.nxym.data.CloudSettings.THEME_INDIGO -> themeIndigo
+    else -> themeBlue
+}

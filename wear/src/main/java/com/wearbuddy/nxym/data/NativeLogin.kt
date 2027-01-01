@@ -7,28 +7,32 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/**
- * WorkBuddy 原生登录（手机号 + 短信验证码），不依赖 WebView、不依赖浏览器。
- *
- * 官方手机端登录页使用 auth-v2 JSON 接口：
- *
- * ```
- * createSession: /auth-v2/realms/copilot/signin/phone/login  GET  ?platform=web  -> {session_state}
- * sendSms:       …/phone/sms    POST {session_state, phone}  -> {status, retry_after, expires_in}
- * verify:        …/phone/verify POST {session_state, phone, sms_code, skip_enterprise}
- *                                                              -> {status, ticket, nickname}
- * finalize:      …/finalize     GET  ?ticket=…&response_type=code&session_state=… -> {status, code}
- * shortSession:  …/session      POST {code, issuer, redirect_uri}  -> 换取会话 cookie
- * ```
- *
- * 登录完成后按官方页面的做法「由后续拉账号列表补种登录态」：用同一套 Keycloak SSO
- * 静默走一遍 OIDC，让网关把 `session` 种下来（[bootstrapConsoleSession]）。
- * 整条链路共用 [CloudSettings.cookies] 这一个浏览器式 cookie 罐。
- */
+/** Stateful phone authentication; account validation is independent of conversation loading. */
 class NativeLogin(private val settings: CloudSettings) {
 
     /** 本次登录会话的 `session_state`。 */
     private var sessionState: String? = null
+    private var loginPhone: String? = null
+    private var tokenDialect = true
+
+    class SecurityVerificationRequired(val pageUrl: String) : IllegalStateException("请完成官方安全验证")
+
+    private fun checkSecurity(json: JSONObject?) {
+        if (json?.optString("status") in setOf("captcha_required", "oneid_required", "confirm_bind", "mfa_required") ||
+            json?.optString("error") in setOf("captcha_required", "mfa_required")) {
+            val candidate = json?.optString("verification_url").orEmpty().ifBlank { json?.optString("auth_url").orEmpty() }
+            val url = runCatching { URL(candidate) }.getOrNull()
+            val host = URL(base()).host
+            throw SecurityVerificationRequired(if (url?.protocol == "https" && url.host == host) candidate else settings.loginPageUrl())
+        }
+    }
+
+    fun completeWebLogin(phone: String): Boolean {
+        settings.cookies.reloadFromDisk()
+        if (!verify()) return false
+        settings.saveSession(account = phone)
+        return true
+    }
 
     /**
      * 第 1~2 步：建登录会话并发短信验证码。
@@ -37,31 +41,21 @@ class NativeLogin(private val settings: CloudSettings) {
      *   直接完成登录并返回 [ALREADY_SIGNED_IN]。
      */
     fun sendCode(phone: String): Int {
-        sessionState = null
-
-        // SSO 仍可能让我们完全不用短信：先试一次静默登录。
-        if (bootstrapConsoleSession() && verify()) {
-            settings.saveSession(account = phone)
-            return ALREADY_SIGNED_IN
+        if (loginPhone != phone) {
+            sessionState = null
+            loginPhone = phone
         }
-
-        val state = createAuthSession()
-        android.util.Log.w("WB-LOGIN", "session_state=" + state.take(12) + "…")
-        sessionState = state
+        val state = sessionState ?: createAuthSession().also { sessionState = it }
 
         val payload = JSONObject()
-            .put("session_state", state)
-            .put("phone", phoneNumber(phone))
+            .put(if (tokenDialect) "state_token" else "session_state", state)
+            .put(if (tokenDialect) "mobile" else "phone", phoneNumber(phone))
             .toString()
         val res = call("POST", authV2(SMS_PATH), payload, follow = true, jsonLike = true)
-        android.util.Log.w(
-            "WB-LOGIN",
-            "sms HTTP=" + res.status + " body=" + res.body.take(200)
-        )
-
         val json = runCatching { JSONObject(res.body) }.getOrNull()
             ?: throw IllegalStateException("验证码发送失败，请稍后重试")
 
+        checkSecurity(json)
         when (json.optString("status")) {
             "ok" -> return json.optInt("retry_after", DEFAULT_COOLDOWN)
                 .takeIf { it > 0 } ?: DEFAULT_COOLDOWN
@@ -70,10 +64,8 @@ class NativeLogin(private val settings: CloudSettings) {
                 "发送过于频繁，请 " + json.optInt("retry_after", DEFAULT_COOLDOWN) + " 秒后再试"
             )
 
-            "captcha_required" -> throw IllegalStateException(
-                "服务端要求人机安全验证，请稍后再试或更换网络"
-            )
         }
+        if (json.optString("error") == "invalid_session") sessionState = null
         throw IllegalStateException(smsErrorText(json))
     }
 
@@ -82,18 +74,20 @@ class NativeLogin(private val settings: CloudSettings) {
      * 必须在 [sendCode] 之后调用（依赖同一次登录会话）。
      */
     fun submit(phone: String, code: String): String {
+        check(phone == loginPhone) { "手机号已变化，请重新获取验证码" }
         val state = sessionState ?: throw IllegalStateException("请先获取验证码")
 
         val payload = JSONObject()
-            .put("session_state", state)
-            .put("phone", phoneNumber(phone))
-            .put("sms_code", code.trim())
+            .put(if (tokenDialect) "state_token" else "session_state", state)
+            .put(if (tokenDialect) "mobile" else "phone", phoneNumber(phone))
+            .put(if (tokenDialect) "code" else "sms_code", code.trim())
             .put("skip_enterprise", true)
             .toString()
         val res = call("POST", authV2(PHONE_VERIFY_PATH), payload, follow = true, jsonLike = true)
         val json = runCatching { JSONObject(res.body) }.getOrNull()
 
         // 官方前端的成功状态是 ready_to_login（带 ticket，还带 nickname）。
+        checkSecurity(json)
         val status = json?.optString("status").orEmpty()
         when (status) {
             "ready_to_login" -> Unit
@@ -108,13 +102,16 @@ class NativeLogin(private val settings: CloudSettings) {
 
         // finalize 直接签发 OIDC authorization code
         val finalizeUrl = authV2(FINALIZE_PATH) + "?ticket=" + enc(ticket) +
-            "&response_type=code&session_state=" + enc(state)
-        val finalized = runCatching {
-            JSONObject(call("GET", finalizeUrl, null, follow = true, jsonLike = true).body)
-        }.getOrNull()
-        val authCode = finalized?.optString("code").orEmpty()
-
-        if (authCode.isNotBlank()) runCatching { shortSession(authCode) }
+            "&response_type=token&" + (if (tokenDialect) "state_token=" else "session_state=") + enc(state)
+        val result = call("GET", finalizeUrl, null, follow = true, jsonLike = true)
+        val finalized = JSONObject(result.body)
+        checkSecurity(finalized)
+        check(result.status in 200..299) { "换取业务令牌失败，请重新登录" }
+        val authCode = finalized.optString("code")
+        val accessToken = finalized.optString("access_token")
+        check(accessToken.isNotBlank() || authCode.isNotBlank()) { "服务器未返回业务令牌，请重新登录" }
+        if (accessToken.isNotBlank()) settings.saveTokens(finalized)
+        if (authCode.isNotBlank()) shortSession(authCode)
 
         // 官方页面在非企微场景下不调 short-session，而是「由后续拉账号列表补种登录态」
         if (!verify()) {
@@ -130,9 +127,21 @@ class NativeLogin(private val settings: CloudSettings) {
      * 静默续期：不需要验证码。网关会话过期或被顶掉后，只要 Keycloak 的 SSO cookie
      * 还有效，就能重走一次 OIDC 拿新的 `session`。
      */
-    fun renew(): Boolean = runCatching {
-        bootstrapConsoleSession() && verify()
-    }.getOrDefault(false)
+    fun renew(): Boolean = synchronized(settings.cookies) {
+        if (settings.refreshToken.isNotBlank()) {
+            val refreshed = runCatching {
+                val response = call("POST", base() + "/v2/plugin/auth/token/refresh", "{}", follow = false, jsonLike = true,
+                    refreshToken = settings.refreshToken)
+                if (response.status !in 200..299) return@runCatching false
+                val root = JSONObject(response.body)
+                val data = root.optJSONObject("data") ?: root
+                settings.saveTokens(data)
+                verify()
+            }.getOrDefault(false)
+            if (refreshed) return@synchronized true
+        }
+        runCatching { bootstrapConsoleSession() && verify() }.getOrDefault(false)
+    }
 
     // ---------- auth-v2 ----------
 
@@ -140,7 +149,10 @@ class NativeLogin(private val settings: CloudSettings) {
     private fun createAuthSession(): String {
         val url = authV2(PHONE_LOGIN_PATH) + "?platform=" + PLATFORM
         val res = call("GET", url, null, follow = true, jsonLike = true)
-        val state = runCatching { JSONObject(res.body).optString("session_state") }.getOrNull()
+        val json = runCatching { JSONObject(res.body) }.getOrNull()
+        checkSecurity(json)
+        tokenDialect = !json?.optString("state_token").isNullOrBlank()
+        val state = json?.optString(if (tokenDialect) "state_token" else "session_state")
         if (state.isNullOrBlank()) throw IllegalStateException("无法发起登录，请检查网络后重试")
         return state
     }
@@ -169,11 +181,13 @@ class NativeLogin(private val settings: CloudSettings) {
         true
     }.getOrDefault(false)
 
-    /** 用登录后的会话请求一次会话列表，确认登录真的生效。 */
+    /** Validate the real account independently of conversation availability. */
     private fun verify(): Boolean {
         val res = call("GET", base() + SESSION_PROBE_PATH, null, follow = true)
         val envelope = runCatching { JSONObject(res.body).optInt("code", -1) }.getOrDefault(-1)
-        return res.status in 200..299 && envelope == 0
+        val data = runCatching { JSONObject(res.body).optJSONObject("data") }.getOrNull()
+        val accounts = data?.optJSONArray("accounts")
+        return res.status in 200..299 && envelope == 0 && accounts != null && accounts.length() > 0
     }
 
     /** 把短信通道的真实原因翻译成人话。 */
@@ -230,7 +244,8 @@ class NativeLogin(private val settings: CloudSettings) {
         url: String,
         body: String?,
         follow: Boolean,
-        jsonLike: Boolean = false
+        jsonLike: Boolean = false,
+        refreshToken: String? = null
     ): Response {
         var target = url
         var verb = method
@@ -244,6 +259,10 @@ class NativeLogin(private val settings: CloudSettings) {
                 connectTimeout = CONNECT_TIMEOUT
                 readTimeout = READ_TIMEOUT
                 setRequestProperty("User-Agent", settings.userAgent)
+                if (URL(target).host == URL(base()).host) {
+                    if (settings.accessToken.isNotBlank()) setRequestProperty("Authorization", "Bearer ${settings.accessToken}")
+                    refreshToken?.let { setRequestProperty("X-Refresh-Token", it); setRequestProperty("X-Auth-Refresh-Source", "plugin") }
+                }
                 setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9")
                 if (jsonLike) {
                     setRequestProperty("Referer", settings.loginPageUrl())
@@ -311,7 +330,7 @@ class NativeLogin(private val settings: CloudSettings) {
         const val ALREADY_SIGNED_IN = 0
 
         private const val OIDC_ENTRY = "/console/accounts"
-        private const val SESSION_PROBE_PATH = "/console/as/conversations/?type=cloud&page=1&size=1"
+        private const val SESSION_PROBE_PATH = "/console/accounts"
 
         private const val AUTH_V2 = "/auth-v2/realms/copilot/signin"
         private const val PHONE_LOGIN_PATH = "/phone/login"

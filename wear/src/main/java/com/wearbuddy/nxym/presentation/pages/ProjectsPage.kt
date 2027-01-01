@@ -1,5 +1,7 @@
 package com.wearbuddy.nxym.presentation.pages
 
+import com.wearbuddy.nxym.presentation.collectAsScreenState
+
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,8 +24,6 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
-import androidx.wear.compose.material3.lazy.rememberTransformationSpec
-import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
@@ -41,7 +41,7 @@ import com.wearbuddy.nxym.presentation.EmptyHint
 import com.wearbuddy.nxym.presentation.LocalStrings
 import com.wearbuddy.nxym.presentation.rememberClickHaptic
 import com.wearbuddy.nxym.vm.AppViewModel
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 
 /**
  * 第 2 页：项目。顶部「添加项目」按钮，点开新建页（名称 + 命令）；
@@ -52,10 +52,9 @@ fun ProjectsPage(
     actions: AppViewModel,
     modifier: Modifier = Modifier
 ) {
-    val state by actions.ui.collectAsState()
+    val state by actions.ui.collectAsScreenState()
     val s = LocalStrings.current
     val listState = rememberTransformingLazyColumnState()
-    val transformation = rememberTransformationSpec()
     val haptic = rememberClickHaptic()
     var deleting by remember { mutableStateOf<Project?>(null) }
 
@@ -66,7 +65,9 @@ fun ProjectsPage(
     ) {
         item {
             ListHeader(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    ,
                 transformation = null
             ) {
                 Text(s.tabProjects)
@@ -81,8 +82,8 @@ fun ProjectsPage(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .transformedHeight(this, transformation),
-                transformation = SurfaceTransformation(transformation)
+                    ,
+                transformation = null
             ) {
                 Icon(
                     Icons.Rounded.Add,
@@ -106,10 +107,10 @@ fun ProjectsPage(
             items(state.projects, key = { it.id }) { project ->
                 ProjectCard(
                     project = project,
-                    transformation = SurfaceTransformation(transformation),
+                    transformation = null,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .transformedHeight(this, transformation),
+                        ,
                     onRun = {
                         haptic()
                         actions.runProject(project.id)

@@ -23,6 +23,8 @@ class CookieStore(context: Context, preferenceName: String = "wearbuddy") {
         .getSharedPreferences(preferenceName, Context.MODE_PRIVATE)
 
     /** key = `name|path`，保证同名不同 Path 的 cookie 互不覆盖。 */
+    private val vault = SessionVault(preferenceName)
+
     private val entries = LinkedHashMap<String, Entry>()
 
     private class Entry(val name: String, val value: String, val path: String, val expiresAt: Long)
@@ -31,13 +33,19 @@ class CookieStore(context: Context, preferenceName: String = "wearbuddy") {
         load()
     }
 
+    /** A separate verification Activity can persist cookies for the same account. */
+    @Synchronized
+    fun reloadFromDisk() { entries.clear(); load() }
+
     /** 是否还持有任何 cookie（用于判断登录凭据是否真的还在本机）。 */
-    fun hasAny(): Boolean = entries.values.any { it.value.isNotEmpty() }
+    @Synchronized
+    fun hasAny(): Boolean = entries.values.any { it.value.isNotEmpty() && (it.expiresAt == NO_EXPIRY || it.expiresAt > System.currentTimeMillis()) }
 
     /**
      * 所有 cookie 中最晚的过期时间；全是会话 cookie（无 Max-Age）时返回 null。
      * 登录时效倒计时用它作为「服务端认可的最长凭据有效期」。
      */
+    @Synchronized
     fun latestExpiry(): Long? {
         val now = System.currentTimeMillis()
         return entries.values
@@ -47,6 +55,7 @@ class CookieStore(context: Context, preferenceName: String = "wearbuddy") {
     }
 
     /** 组装 `Cookie` 头：只带路径匹配且未过期的，长路径优先（浏览器语义）。 */
+    @Synchronized
     fun header(url: String): String? {
         val path = requestPath(url)
         val now = System.currentTimeMillis()
@@ -62,6 +71,7 @@ class CookieStore(context: Context, preferenceName: String = "wearbuddy") {
     }
 
     /** 吸收响应里的 `Set-Cookie`，让 `tgw_l7_route`、网关 `session` 像浏览器一样滚动刷新。 */
+    @Synchronized
     fun absorb(headers: Map<String, List<String>>?, url: String) {
         if (headers == null) return
         val fallbackPath = defaultPath(requestPath(url))
@@ -102,14 +112,16 @@ class CookieStore(context: Context, preferenceName: String = "wearbuddy") {
     }
 
     /** 退出登录：整罐丢弃（含 Keycloak SSO，确保下次必须重新验证码登录）。 */
+    @Synchronized
     fun clear() {
         entries.clear()
-        prefs.edit().remove(KEY_COOKIES).apply()
+        prefs.edit().remove(KEY_COOKIES).remove("cookies_encrypted").commit()
     }
 
     /**
      * 丢掉网关自己的会话（`session` / `session_2`），保留 Keycloak 的 SSO cookie。
      */
+    @Synchronized
     fun dropGatewaySession() {
         val keys = entries.keys.filter { it.substringBefore('|') in GATEWAY_COOKIES }
         if (keys.isEmpty()) return
@@ -138,7 +150,11 @@ class CookieStore(context: Context, preferenceName: String = "wearbuddy") {
     // ---------- 内部：持久化 ----------
 
     private fun load() {
-        val raw = prefs.getString(KEY_COOKIES, null) ?: return
+        val encrypted = prefs.getString("cookies_encrypted", null)
+        val raw = if (encrypted != null) runCatching { vault.decrypt(encrypted) }.getOrElse {
+            prefs.edit().remove("cookies_encrypted").remove(KEY_COOKIES).commit()
+            return
+        } else prefs.getString(KEY_COOKIES, null) ?: return
         runCatching {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
@@ -151,6 +167,7 @@ class CookieStore(context: Context, preferenceName: String = "wearbuddy") {
                 )
                 entries["${entry.name}|${entry.path}"] = entry
             }
+            if (encrypted == null) save()
         }
     }
 
@@ -165,7 +182,7 @@ class CookieStore(context: Context, preferenceName: String = "wearbuddy") {
                     .put("e", e.expiresAt)
             )
         }
-        prefs.edit().putString(KEY_COOKIES, arr.toString()).apply()
+        prefs.edit().putString("cookies_encrypted", vault.encrypt(arr.toString())).remove(KEY_COOKIES).commit()
     }
 
     private companion object {

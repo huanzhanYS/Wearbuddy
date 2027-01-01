@@ -18,12 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
-import androidx.wear.compose.material3.SurfaceTransformation
-import androidx.wear.compose.material3.lazy.rememberTransformationSpec
-import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.material3.FilledTonalButton
-import androidx.wear.compose.material3.AlertDialog
-import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
@@ -32,6 +27,7 @@ import com.wearbuddy.nxym.data.GrowthPlan
 import com.wearbuddy.nxym.data.GrowthTask
 import com.wearbuddy.nxym.data.CloudSettings
 import com.wearbuddy.nxym.data.CloudTool
+import com.wearbuddy.nxym.presentation.BackEdgeButton
 import com.wearbuddy.nxym.presentation.EmptyHint
 import com.wearbuddy.nxym.presentation.LocalStrings
 import com.wearbuddy.nxym.presentation.SectionCard
@@ -48,12 +44,10 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     val s = LocalStrings.current
     val english = s === stringsOf(CloudSettings.LANG_EN)
     val listState = rememberTransformingLazyColumnState()
-    val transformation = rememberTransformationSpec()
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
     var browserUnavailable by remember { mutableStateOf(false) }
-    var pending by remember { mutableStateOf<GrowthTask?>(null) }
     var updating by remember { mutableStateOf(false) }
     var updateFailed by remember { mutableStateOf(false) }
     fun actionLabel(task: GrowthTask) = if (task.canClaim) {
@@ -61,6 +55,24 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     } else {
         if (english) "Accept task" else "领取任务"
     }
+    fun update(task: GrowthTask) {
+        if (updating) return
+        updating = true
+        updateFailed = false
+        scope.launch {
+            try {
+                actions.updateGrowthTask(task)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                updateFailed = true
+            } finally {
+                refresh++
+                updating = false
+            }
+        }
+    }
+
     val result by produceState<Result<GrowthPlan>?>(null, refresh) {
         value = null
         value = try {
@@ -73,7 +85,12 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
     }
 
     val plan = result?.getOrNull()
-    ScreenScaffold(scrollState = listState, modifier = modifier) { padding ->
+    ScreenScaffold(
+        scrollState = listState,
+        modifier = modifier,
+        contentPadding = PaddingValues(0.dp),
+        edgeButton = { BackEdgeButton(actions::closeOverlay) }
+    ) { padding ->
         TransformingLazyColumn(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -81,7 +98,7 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                 start = 14.dp,
                 end = 14.dp,
                 top = 26.dp,
-                bottom = 40.dp
+                bottom = 8.dp
             )
         ) {
             item { ListHeader { Text(s.growthPlan) } }
@@ -92,17 +109,13 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                     item {
                         FilledTonalButton(
                             onClick = { refresh++ },
-                            modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                            transformation = SurfaceTransformation(transformation)
+                            modifier = Modifier.fillMaxWidth()
                         ) { Text(s.retry) }
                     }
                 }
                 else -> item {
                     val level = plan.levelName.ifBlank { "${s.growthLevel} ${plan.level}" }
-                    SectionCard(title = level,
-                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                        transformation = SurfaceTransformation(transformation),
-                        shape = RoundedCornerShape(16.dp)) {
+                    SectionCard(title = level, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
                         Text("${s.growthEnergy} ${plan.energy}", style = MaterialTheme.typography.bodySmall)
                         Text("${s.growthProgress} ${plan.completed}/${plan.total}", style = MaterialTheme.typography.bodySmall)
                     }
@@ -118,8 +131,7 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                             true
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
+                    modifier = Modifier.fillMaxWidth()
                 ) { Text(s.growthOpenWebsite) }
             }
             if (browserUnavailable) item { EmptyHint(s.growthBrowserUnavailable) }
@@ -128,8 +140,7 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                 FilledTonalButton(
                     onClick = { actions.openCloudTool(tool) },
                     enabled = !updating,
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                    transformation = SurfaceTransformation(transformation)
+                    modifier = Modifier.fillMaxWidth()
                 ) { Text(tool.title(english)) }
             }
 
@@ -144,10 +155,7 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                         task.status == "claimed" -> s.growthClaimed
                         else -> ""
                     }
-                    SectionCard(title = task.title,
-                        modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                        transformation = SurfaceTransformation(transformation),
-                        shape = RoundedCornerShape(16.dp)) {
+                    SectionCard(title = task.title, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
                         if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
                         if (task.target > 0) {
                             Text("${task.current}/${task.target}", style = MaterialTheme.typography.bodySmall)
@@ -157,43 +165,14 @@ fun GrowthPlanScreen(actions: AppViewModel, modifier: Modifier = Modifier) {
                         }
                         if (task.canAccept || task.canClaim) {
                             FilledTonalButton(
-                                onClick = { pending = task },
+                                onClick = { update(task) },
                                 enabled = !updating,
-                                modifier = Modifier.fillMaxWidth().transformedHeight(this, transformation),
-                                transformation = SurfaceTransformation(transformation)
+                                modifier = Modifier.fillMaxWidth()
                             ) { Text(actionLabel(task)) }
                         }
                     }
                 }
             }
         }
-    }
-    pending?.let { task ->
-        AlertDialog(
-            visible = true,
-            onDismissRequest = { pending = null },
-            title = { Text(actionLabel(task)) },
-            text = { Text(task.title) },
-            confirmButton = {
-                AlertDialogDefaults.ConfirmButton(onClick = {
-                    pending = null
-                    if (updating) return@ConfirmButton
-                    updating = true
-                    updateFailed = false
-                    scope.launch {
-                        try {
-                            actions.updateGrowthTask(task)
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (_: Exception) {
-                            updateFailed = true
-                        } finally {
-                            refresh++
-                            updating = false
-                        }
-                    }
-                })
-            }
-        )
     }
 }

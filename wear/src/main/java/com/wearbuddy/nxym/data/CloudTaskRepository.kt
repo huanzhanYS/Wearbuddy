@@ -1,7 +1,7 @@
 package com.wearbuddy.nxym.data
 
-import android.content.Context
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -21,24 +21,28 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * 云端任务数据源：手表脱离手机，直接调用 WorkBuddy「云上模式」。
  * 对话内容通过 ACP 实时更新；REST 轮询用于同步列表和恢复连接后的状态。
- *
- * 读过的对话会写入 [ChatHistoryCache]：再次打开同一会话时先显示本地记录、
- * 后台再与云端对齐（[loadHistory]），超过 7 天没再打开的记录由缓存自行清理。
  */
-class CloudTaskRepository(
+class CloudTaskRepository internal constructor(
     private val settings: CloudSettings,
-    context: Context
+    private val cacheEnabled: () -> Boolean = { true },
+    private val harmony: () -> HarmonyOptions = { HarmonyOptions() }
 ) : TaskRepository {
 
-    private val appContext = context.applicationContext
-    private val historyCache = ChatHistoryCache(appContext)
     private val client = WorkBuddyCloudClient(settings)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val cache = ConversationCache(settings.historyCacheRoot, settings.profileId, settings.baseUrl,
+        settings.accountHint, settings.selectedDeviceId)
+    private val revisions = ConcurrentHashMap<String, String>()
+    private val cached = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, CachedConversation>(8, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedConversation>?): Boolean = size > 8
+    })
+    private val cacheWrites = ConcurrentHashMap<String, Job>()
+    private val completeHistory = ConcurrentHashMap.newKeySet<String>()
+    private val historyLocks = ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
+    @Volatile private var closed = false
+    @Volatile private var visibleConversation: String? = null
     private val pollers = ConcurrentHashMap<String, Job>()
     private val refreshing = java.util.concurrent.atomic.AtomicBoolean(false)
-
-    /** 正在后台与云端对齐历史的会话，避免轮询期间重复发起回放。 */
-    private val syncingHistory = ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var lastRefreshAt = 0L
@@ -72,7 +76,12 @@ class CloudTaskRepository(
     }
 
     init {
+        client.batchStreamUpdates = { harmony().let { it.enabled && it.batchStreamUpdates } }
         client.onStreamChanged = { id, snapshot ->
+            if (snapshot.status?.isTerminal() == true) completeHistory.add(id) else {
+                completeHistory.remove(id)
+                cached.computeIfPresent(id) { _, value -> value.copy(complete = false) }
+            }
             updateTask(id) { task ->
                 val status = TaskStates.resolve(null, snapshot.status, id in stoppedIds) ?: task.status
                 task.copy(
@@ -84,22 +93,21 @@ class CloudTaskRepository(
                     result = mergeResult(task.result, snapshot.files)
                 )
             }
-            // 流式输出期间每片都会回调，写盘由缓存自行节流；进入终态时强制落盘。
-            val status = TaskStates.resolve(null, snapshot.status, id in stoppedIds)
-            persistHistory(id, snapshot.messages, force = status?.isTerminal() == true)
+            queueCache(id)
         }
-        scope.launch { refreshSessions() }
+        scope.launch {
+            val saved = if (cacheEnabled()) runCatching { cache.tasks() }.getOrDefault(emptyList()) else emptyList()
+            _tasks.update { current -> current + saved.filter { old -> current.none { it.id == old.id } } }
+            refreshSessions()
+        }
         scope.launch { healthLoop() }
-        // 启动时清理超过保留期的对话记录（24 小时内只扫一次）。
-        scope.launch { runCatching { historyCache.pruneIfDue() } }
     }
 
     override suspend fun dispatch(prompt: String, env: ExecEnv, attachments: List<Artifact>): String =
         withContext(Dispatchers.IO) {
             val model = currentModel()
             val conversation = client.createConversation(prompt, model)
-            val session = conversation.session ?: client.fetchSession(conversation.id)
-            sessions[conversation.id] = session
+            conversation.session?.let { sessions[conversation.id] = it }
             val task = Task(
                 id = conversation.id,
                 title = conversation.title ?: prompt,
@@ -108,12 +116,13 @@ class CloudTaskRepository(
                 doneSteps = 0,
                 totalSteps = 0
             )
-            _tasks.update { listOf(task) + it }
+            _tasks.update { tasks -> listOf(task) + tasks.filterNot { it.id == task.id } }
             startPolling(conversation.id)
             // create 里的 prompt 只用来生成会话标题，首轮指令必须通过 ACP session/prompt 下发。
             deliver(conversation.id) {
+                val session = sessionOf(conversation.id)
                 applyModel(conversation.id, session)
-                client.sendPrompt(session, prompt, attachments)
+                if (conversation.id !in stoppedIds) client.sendPrompt(session, prompt, attachments)
             }
             conversation.id
         }
@@ -122,6 +131,8 @@ class CloudTaskRepository(
         handledAsks.remove(id)
         setStopped(id, false)
         updateTask(id) { it.copy(status = TaskStatus.WORKING, error = null, ask = null) }
+        completeHistory.remove(id)
+        persistCache(id)
         startPolling(id)
         deliver(id) {
             val session = sessionOf(id)
@@ -132,7 +143,8 @@ class CloudTaskRepository(
 
     override suspend fun answerAsk(id: String, ask: AskQuestion, picks: Map<String, AskPick>?) = withContext(Dispatchers.IO) {
         check(_tasks.value.firstOrNull { it.id == id }?.ask == ask) { "这条提问已更新" }
-        client.resolveInterruption(sessionOf(id), ask, picks)
+        val replyAsMessage = picks != null && ask.rpcId == null && ask.requestId == null
+        if (!replyAsMessage) client.resolveInterruption(sessionOf(id), ask, picks)
         handledAsks[id] = ask
         val stopped = picks == null && ask.rpcId == null
         if (stopped) setStopped(id, true)
@@ -145,6 +157,9 @@ class CloudTaskRepository(
             else task
         }
         startPolling(id)
+        if (replyAsMessage) {
+            deliver(id) { client.sendPrompt(sessionOf(id), ask.answerText(picks)) }
+        }
     }
 
     override suspend fun uploadAttachment(name: String, mimeType: String, bytes: ByteArray): Artifact =
@@ -153,60 +168,80 @@ class CloudTaskRepository(
     override suspend fun downloadArtifact(artifact: Artifact, conversationId: String?): ByteArray =
         withContext(Dispatchers.IO) { client.downloadArtifact(artifact, conversationId) }
 
-    /**
-     * 读取会话记录，三级取数：
-     * 1. 连接还活着 → 直接拿实时快照（最新），顺手落盘；
-     * 2. 连接已断开但本地有记录 → 立刻返回本地记录，并在后台重新回放与云端对齐；
-     * 3. 首次打开（本地没有记录）→ 走网络回放，成功后写入本地。
-     *
-     * 这样重进会话不必等整段历史回放，弱网或临时离线也能看到读过的内容。
-     */
-    override suspend fun loadHistory(id: String): List<ChatMessage> = withContext(Dispatchers.IO) {
-        val live = client.streamSnapshot(id)?.takeIf { client.hasLink(id) }?.messages.orEmpty()
-        if (live.isNotEmpty()) {
-            persistHistory(id, live)
-            return@withContext live
-        }
-        val cached = historyCache.load(settings.profileId, id).orEmpty()
-        if (cached.isNotEmpty()) {
-            historyCache.touch(settings.profileId, id)
-            syncHistoryInBackground(id)
-            return@withContext cached
-        }
-        val messages = client.loadHistory(id)
-        persistHistory(id, messages, force = true)
-        messages
-    }
-
-    /** 把已读到的消息写入本地记录，供下次秒开；写盘由缓存层节流。 */
-    private fun persistHistory(id: String, messages: List<ChatMessage>, force: Boolean = false) {
-        if (messages.isEmpty()) return
-        if (historyCache.save(settings.profileId, id, messages, force)) return
-        // 被节流挡下时补一次延迟写入，保证流式输出结束后磁盘上是完整内容。
-        if (!force && syncingHistory.contains("flush:$id")) return
-        syncingHistory.add("flush:$id")
-        scope.launch {
-            delay(HISTORY_FLUSH_DELAY)
-            val latest = _tasks.value.firstOrNull { it.id == id }?.messages.orEmpty()
-                .ifEmpty { messages }
-            runCatching { historyCache.save(settings.profileId, id, latest, force = true) }
-            syncingHistory.remove("flush:$id")
+    override suspend fun cachedHistory(id: String): List<ChatMessage> = withContext(Dispatchers.IO) {
+        if (!cacheEnabled()) return@withContext emptyList()
+        val entry = cached[id] ?: runCatching { cache.read(id) }.getOrNull()?.also { cached[id] = it }
+        entry?.messages.orEmpty().also { messages ->
+            if (messages.isNotEmpty()) updateTask(id) { if (it.messages.isEmpty()) it.copy(messages = messages) else it }
         }
     }
 
-    /** 本地已有记录时，在后台补一次云端回放，把新消息合并进界面与缓存。 */
-    private fun syncHistoryInBackground(id: String) {
-        if (!syncingHistory.add(id)) return
-        scope.launch {
-            try {
-                val messages = runCatching { client.loadHistory(id) }.getOrNull().orEmpty()
-                if (messages.isEmpty()) return@launch
-                updateTask(id) { it.copy(messages = messages) }
-                persistHistory(id, messages, force = true)
-            } finally {
-                syncingHistory.remove(id)
+    override suspend fun loadHistory(id: String, forceRefresh: Boolean): List<ChatMessage> = withContext(Dispatchers.IO) {
+        val lock = historyLocks.getOrPut(id) { kotlinx.coroutines.sync.Mutex() }
+        lock.lock()
+        try {
+            val entry = if (cacheEnabled()) cached[id] ?: cache.read(id)?.also { cached[id] = it } else null
+            val taskStatus = _tasks.value.firstOrNull { it.id == id }?.status
+            if (!forceRefresh && client.hasLink(id) &&
+                (taskStatus?.isTerminal() != true || client.streamSnapshot(id)?.status?.isTerminal() == true)) {
+                return@withContext client.loadHistory(id, sessions[id])
             }
+            var remote: WorkBuddyCloudClient.RemoteConversation? = null
+            val result = readConversationHistory(entry, forceRefresh, checkVersion = {
+                remote = client.getConversation(id)
+                remote?.revision?.let { revisions[id] = it }
+                ConversationVersion(remote?.status?.toTaskStatusOrNull(), remote?.revision)
+            }, downloadHistory = {
+                if (forceRefresh || taskStatus?.isTerminal() == true) client.releaseLink(id)
+                val replayed = !client.hasLink(id)
+                val messages = client.loadHistory(id, remote?.session ?: sessions[id])
+                updateTask(id) { it.copy(messages = messages,
+                    status = TaskStates.resolve(remote?.status?.toTaskStatusOrNull(), client.streamSnapshot(id)?.status) ?: it.status) }
+                if (replayed && _tasks.value.firstOrNull { it.id == id }?.status?.isTerminal() == true) completeHistory.add(id)
+                persistCache(id)
+                if (_tasks.value.firstOrNull { it.id == id }?.status?.isTerminal() == true) releaseUnusedLinks()
+                messages
+            })
+            if (result.fromCache) completeHistory.add(id)
+            result.messages
+        } finally { lock.unlock() }
+    }
+
+    override fun isHistoryComplete(id: String): Boolean = id in completeHistory
+
+    fun setVisibleConversation(id: String?) {
+        visibleConversation = id
+        scope.launch { releaseUnusedLinks() }
+    }
+
+    private fun releaseUnusedLinks() {
+        val options = harmony()
+        val retain = if (!foregroundFlow.value && options.backgroundPaused)
+            _tasks.value.filter { it.status == TaskStatus.BLOCKED }.mapTo(mutableSetOf()) { it.id } else
+            _tasks.value.filter { it.status == TaskStatus.WORKING || it.status == TaskStatus.BLOCKED ||
+                (it.id == visibleConversation && it.id !in completeHistory) ||
+                (it.status.isTerminal() && it.id !in completeHistory && client.hasLink(it.id)) }.mapTo(mutableSetOf()) { it.id }
+        client.releaseLinksExcept(retain)
+    }
+
+    private fun queueCache(id: String) {
+        if (closed || !cacheEnabled()) return
+        if (_tasks.value.firstOrNull { it.id == id }?.status?.isTerminal() == true) {
+            cacheWrites.remove(id)?.cancel()
+            scope.launch { persistCache(id); releaseUnusedLinks() }
+        } else if (cacheWrites[id]?.isActive != true) {
+            cacheWrites[id] = scope.launch { delay(2_000); persistCache(id) }
         }
+    }
+
+    private fun persistCache(id: String) {
+        if (closed || !cacheEnabled()) return
+        val task = _tasks.value.firstOrNull { it.id == id } ?: return
+        if (task.messages.isEmpty() && id !in completeHistory) return
+        val value = CachedConversation(id, task.title, task.status, revisions[id], task.messages,
+            task.status.isTerminal() && id in completeHistory)
+        cached[id] = value
+        runCatching { cache.write(value) }
     }
 
     override suspend fun listWorkspaceDir(id: String, path: String): List<SandboxEntry> =
@@ -257,6 +292,15 @@ class CloudTaskRepository(
         updateTask(id) { it.copy(title = title) }
     }
 
+    suspend fun pinSession(id: String, pinned: Boolean) = withContext(Dispatchers.IO) {
+        client.pinConversation(id, pinned)
+    }
+
+    suspend fun shareSession(id: String, title: String, messages: List<ChatMessage>): String =
+        withContext(Dispatchers.IO) {
+            client.shareConversation(id, title, messages)
+        }
+
     override suspend fun archiveTask(id: String) = withContext(Dispatchers.IO) {
         client.archiveConversation(id)
         forget(id)
@@ -277,12 +321,15 @@ class CloudTaskRepository(
         withContext(Dispatchers.IO) { client.claimCheckin() }
 
     private fun forget(id: String) {
+        _tasks.update { list -> list.filterNot { it.id == id } }
+        cacheWrites.remove(id)?.cancel()
+        cached.remove(id)
+        revisions.remove(id)
+        completeHistory.remove(id)
+        cache.forget(id)
         pollers.remove(id)?.cancel()
         sessions.remove(id)
         setStopped(id, false)
-        // 会话已删除/归档，本地记录也随之丢弃。
-        historyCache.remove(settings.profileId, id)
-        _tasks.update { list -> list.filterNot { it.id == id } }
     }
 
     override fun applyModelNow(id: String) {
@@ -309,6 +356,8 @@ class CloudTaskRepository(
         val prompt = _tasks.value.firstOrNull { it.id == id }?.title.orEmpty()
         setStopped(id, false)
         updateTask(id) { it.copy(status = TaskStatus.WORKING, error = null) }
+        completeHistory.remove(id)
+        persistCache(id)
         startPolling(id)
         deliver(id) {
             val session = sessionOf(id)
@@ -329,12 +378,15 @@ class CloudTaskRepository(
     }
 
     fun close() {
+        closed = true
+        cache.close()
         client.closeAllLinks()
         scope.cancel()
     }
 
     override fun setForeground(foreground: Boolean) {
         foregroundFlow.value = foreground
+        if (!foreground && harmony().enabled) scope.launch { releaseUnusedLinks() }
     }
 
     override suspend fun refreshSessions() = withContext(Dispatchers.IO) {
@@ -378,14 +430,17 @@ class CloudTaskRepository(
 
     private fun deliver(id: String, call: () -> Unit) {
         scope.launch {
+            if (id in stoppedIds) return@launch
             try {
                 withContext(Dispatchers.IO) { call() }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: java.io.IOException) {
                 // A lost response does not mean the accepted task stopped on the server.
-                updateTask(id) { it.copy(error = "连接中断，正在重新同步云端进度") }
+                updateTask(id) { if (it.status.isTerminal()) it else it.copy(error = "连接中断，正在重新同步云端进度") }
             } catch (e: Exception) {
                 updateTask(id) {
-                    it.copy(status = TaskStatus.FAILED,
+                    if (it.status.isTerminal()) it else it.copy(status = TaskStatus.FAILED,
                         error = "指令下发失败：" + (e.message ?: e.javaClass.simpleName).take(60))
                 }
             }
@@ -395,6 +450,7 @@ class CloudTaskRepository(
     private suspend fun refreshList() {
         runCatching { client.listConversations() }
             .onSuccess { remote ->
+                remote.forEach { item -> item.revision?.let { revisions[item.id] = it } }
                 markHealthy()
                 if (remote.isNotEmpty()) {
                     _tasks.update { local -> merge(local, remote) }
@@ -416,8 +472,6 @@ class CloudTaskRepository(
             }
             delay(HEALTH_INTERVAL)
             client.trimLinks(LINK_IDLE_TTL)
-            // 长时间挂后台时也能按保留期清理对话记录（内部 24 小时节流）。
-            runCatching { historyCache.pruneIfDue() }
         }
     }
 
@@ -445,13 +499,18 @@ class CloudTaskRepository(
         pollers[id] = scope.launch {
             var backoff = INITIAL_POLL_INTERVAL
             while (isActive) {
-                if (settings.extremeSaver) {
+                if (settings.extremeSaver || harmony().backgroundPaused) {
                     foregroundFlow.first { it }
                     val wentBackground = withTimeoutOrNull(backoff) { foregroundFlow.first { !it } }
                     if (wentBackground != null) continue
                 } else {
-                    delay(backoff)
+                    delay(when {
+                        !foregroundFlow.value && harmony().backgroundThrottled -> 60_000L
+                        harmony().enabled && client.hasLink(id) -> 30_000L
+                        else -> backoff
+                    })
                 }
+                if (!foregroundFlow.value && (settings.extremeSaver || harmony().backgroundPaused)) continue
 
                 val remote = runCatching { client.getConversation(id) }.getOrNull()
                 if (remote == null) {
@@ -461,6 +520,7 @@ class CloudTaskRepository(
                 val stream = client.streamSnapshot(id)?.takeIf { client.hasLink(id) }
                 val polledStatus = remote.status.toTaskStatusOrNull()
                 val remoteStatus = reconciledStatus(id, polledStatus, stream, remote.ask)
+                remote.revision?.let { revisions[id] = it }
                 if (remoteStatus == TaskStatus.WORKING) remote.session?.let { sessions[id] = it }
                 updateTask(id) { t ->
                     val status = remoteStatus?.takeUnless {
@@ -478,6 +538,7 @@ class CloudTaskRepository(
                     )
                 }
                 val now = _tasks.value.firstOrNull { it.id == id }?.status
+                if (now?.isTerminal() == true) queueCache(id)
                 if (now == null || now.isTerminal()) return@launch
                 backoff = (backoff * 2).coerceAtMost(maxPollInterval())
             }
@@ -531,8 +592,12 @@ class CloudTaskRepository(
         if (stopped) return TaskStatus.STOPPED
         if (stream?.ask != null) return TaskStatus.BLOCKED
         val handled = handledAsks[id]
-        val stillHandled = handled != null &&
-            (remoteAsk?.requestId == null || remoteAsk.requestId == handled.requestId)
+        val stillHandled = handled != null && when {
+            remoteAsk == null -> true
+            remoteAsk.requestId != null -> remoteAsk.requestId == handled.requestId
+            remoteAsk.items.all { it.question.isBlank() && it.options.isEmpty() } -> true
+            else -> remoteAsk.items == handled.items
+        }
         val status = if (remoteStatus == TaskStatus.BLOCKED && stillHandled) TaskStatus.WORKING else remoteStatus
         return TaskStates.resolve(status, stream?.status)
     }
@@ -588,8 +653,5 @@ class CloudTaskRepository(
         const val HEALTH_INTERVAL = 60_000L
         const val LINK_IDLE_TTL = 15 * 60_000L
         const val REFRESH_MIN_INTERVAL = 15_000L
-
-        /** 被节流的写入延迟补齐的时间。 */
-        const val HISTORY_FLUSH_DELAY = 2_000L
     }
 }

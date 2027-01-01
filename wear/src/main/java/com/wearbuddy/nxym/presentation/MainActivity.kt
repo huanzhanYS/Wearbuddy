@@ -15,6 +15,12 @@ import com.wearbuddy.nxym.vm.AppViewModel
 
 /** 入口：整屏 Compose，主题与根路由见 [WearbuddyApp]。 */
 class MainActivity : ComponentActivity() {
+    private var started = false
+    private val screenReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: Intent) {
+            ViewModelProvider(this@MainActivity)[AppViewModel::class.java].setForeground(started)
+        }
+    }
     private val notifications by lazy { TaskNotifications(this) }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -22,6 +28,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         com.wearbuddy.nxym.data.CrashLog.install(this)
         val viewModel = ViewModelProvider(this)[AppViewModel::class.java]
+        androidx.core.content.ContextCompat.registerReceiver(this, screenReceiver,
+            android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) },
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         if (savedInstanceState == null) handleNotification(intent)
         setContent {
             val state by viewModel.ui.collectAsState()
@@ -51,6 +60,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        started = true
         val app = ViewModelProvider(this)[AppViewModel::class.java]
         // 先更新前台状态，内部会顺带判定登录时效要不要弹提醒。
         app.setForeground(true)
@@ -62,6 +72,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        started = false
         ViewModelProvider(this)[AppViewModel::class.java].setForeground(false)
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(screenReceiver)
+        super.onDestroy()
     }
 }

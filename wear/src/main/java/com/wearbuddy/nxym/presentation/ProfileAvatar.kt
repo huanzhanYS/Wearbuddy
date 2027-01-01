@@ -87,6 +87,7 @@ fun ProfileAvatar(account: String, initial: String, remoteUrl: String = "") {
             }.getOrNull() ?: local
         }
     }
+    val notify = LocalRoundToast.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val uri = result.data?.data
         if (uri != null) scope.launch {
@@ -111,7 +112,7 @@ fun ProfileAvatar(account: String, initial: String, remoteUrl: String = "") {
                 }
             }
             result.onSuccess { revision++ }.onFailure {
-                android.widget.Toast.makeText(context, "无法读取这张图片，请重新选择", android.widget.Toast.LENGTH_SHORT).show()
+                notify("无法读取这张图片，请重新选择")
             }
         }
     }

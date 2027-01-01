@@ -40,7 +40,8 @@ enum class ChatRole { USER, ASSISTANT, THOUGHT, TOOL }
 
 data class ChatMessage(
     val role: ChatRole,
-    val text: String
+    val text: String,
+    val attachments: List<Artifact> = emptyList()
 )
 
 /** 云端可选模型。 */
